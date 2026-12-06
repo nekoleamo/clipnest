@@ -27,3 +27,16 @@
 
 # 官网渲染产物（tools/build-site.sh 生成）
 /site/dist/
+
+# wf 工作流产物（报告不进库）
+.pi/wf/out/
+
+# wf 工作流产物（本机状态/报告/告警，不进库）
+.pi/wf/state.json
+.pi/wf/ALERT.md
+.pi/wf/TODO.md
+.pi/wf.json.bak-*
+.pi/wf/LATEST.md
+.pi/wf/tasks/
+.pi/wf/reviewed.jsonl
+.pi/wf/gate-cache.json
