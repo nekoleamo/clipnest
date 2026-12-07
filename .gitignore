@@ -28,15 +28,7 @@
 # 官网渲染产物（tools/build-site.sh 生成）
 /site/dist/
 
-# wf 工作流产物（报告不进库）
-.pi/wf/out/
-
-# wf 工作流产物（本机状态/报告/告警，不进库）
-.pi/wf/state.json
-.pi/wf/ALERT.md
-.pi/wf/TODO.md
+# wf 工作流产物（整个目录都不进库：以后在 .pi/wf/ 下加文件不用再补规则）
+.pi/wf/
+# 配置备份在 .pi/ 根下，不在上面那个目录里，单独保留
 .pi/wf.json.bak-*
-.pi/wf/LATEST.md
-.pi/wf/tasks/
-.pi/wf/reviewed.jsonl
-.pi/wf/gate-cache.json

@@ -25,6 +25,9 @@ go vet ./... || fail "go vet 有告警/报错"
 echo "== go test"
 go test ./... || fail "测试没过"
 
+echo "== 官网结构（main 地标 / 标题层级 / h1 语言分支）"
+sh tools/site-check.sh || fail "官网结构检查没过"
+
 echo "== 交叉编译 windows/amd64"
 GOOS=windows GOARCH=amd64 go build ./... || fail "Windows 交叉编译失败"
 
