@@ -6,7 +6,7 @@
 //   - 框架必须 Dlopen 进进程，否则 objc_getClass 返回 0；
 //   - purego.RegisterLibFunc 失败是 panic，一律包 recover 转 error；
 //   - 读 NSString 用 getCString:maxLength:encoding:，不要解 UTF8String 指针；
-//   - 这一层里所有 ObjC 调用都放在一个 autorelease pool 里，退出时释放。
+//   - 对象一律显式 alloc/init + release，不用 NSAutoreleasePool（drain 会偶发 SIGSEGV，实测）。
 package ocr
 
 import (
@@ -41,20 +41,16 @@ type visionObjC struct {
 	send4 func(id, sel, a, b uintptr) uintptr
 	send5 func(id, sel, a, b, c uintptr) uintptr
 
-	nsData, nsArray, nsDictionary, pool   uintptr
-	reqClass, handlerClass                uintptr
-	selNew, selAlloc, selInit, selDict    uintptr
-	selDataWithBytes, selWithObjects      uintptr
-	selPerform, selResults, selCount      uintptr
-	selObjectAt, selTopCandidates, selStr uintptr
-	selGetCString, selLevel, selLangFix   uintptr
-	selAutorelease, selRelease            uintptr
-	selInitWithData                       uintptr
-	selInitWithBytes, selInitWithObjects  uintptr
-	selInitWithUTF8                       uintptr
-	selStringWithUTF8                     uintptr
-	selSetLanguages                       uintptr
-	nsString                              uintptr
+	nsData, nsArray, nsDictionary, nsString uintptr
+	reqClass, handlerClass                  uintptr
+	selAlloc, selInit, selRelease, selDict  uintptr
+	selDataWithBytes, selWithObjects        uintptr
+	selPerform, selResults, selCount        uintptr
+	selObjectAt, selTopCandidates, selStr   uintptr
+	selGetCString, selLevel, selLangFix     uintptr
+	selInitWithData                         uintptr
+	selInitWithBytes, selInitWithObjects    uintptr
+	selInitWithUTF8, selSetLanguages        uintptr
 }
 
 // consts（Apple 的头文件值，别改）

@@ -522,20 +522,40 @@ func TestHistoryMaintenanceLeavesSnippetsAlone(t *testing.T) {
 		}
 	}
 
+	items, _ := s.Count()
+	if items != 5 {
+		t.Fatalf("前置：应当 5 条历史，实际 %d", items)
+	}
 	if _, err := s.Prune(2); err != nil {
 		t.Fatalf("裁剪失败：%v", err)
+	}
+	if left, _ := s.Count(); left != 2 {
+		t.Fatalf("裁剪后应当剩 2 条，实际 %d", left)
 	}
 	if n, _ := db.CountSnippets(s.DB); n != 2 {
 		t.Fatalf("裁剪把片段带走了：%d", n)
 	}
 
+	// 用「比所有条目都晚」的 cutoff 清干净，为下面的 ClearAll 造出非空前提
 	if _, err := s.PruneOlderThan("2999-01-01T00:00:00.000Z"); err != nil {
 		t.Fatalf("按天清理失败：%v", err)
+	}
+	if left, _ := s.Count(); left != 0 {
+		t.Fatalf("按天清理后应当清空历史，实际剩 %d", left)
 	}
 	if n, _ := db.CountSnippets(s.DB); n != 2 {
 		t.Fatalf("按天清理把片段带走了：%d", n)
 	}
 
+	// ClearAll 要有东西可删才算被验到：再塞 3 条
+	for i := 0; i < 3; i++ {
+		if _, err := s.Record(Captured{Text: "清空前 " + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if items, _ := s.Count(); items != 3 {
+		t.Fatalf("前置：清空前应当 3 条，实际 %d", items)
+	}
 	if _, err := s.ClearAll(); err != nil {
 		t.Fatalf("清空失败：%v", err)
 	}

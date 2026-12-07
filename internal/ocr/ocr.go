@@ -17,8 +17,14 @@ import (
 	_ "image/png"
 )
 
-// MaxBytes 是送进识别的图片上限：4MB 以上的图会吃满内存，收益也低。
-const MaxBytes = 4 << 20
+// MaxBytes / MaxPixels 是送进识别的双重上限。
+//
+// 只看字节数拦不住高压缩比的图：20000×20000 的纯色 PNG 只有 2.8MB，解出来却是 1.5GB 的 RGBA。
+// 所以字节数管「读文件」，像素数管「解出来的内存」，两条都要过。
+const (
+	MaxBytes  = 4 << 20
+	MaxPixels = 4000 * 1000 // 4000 万像素 ≈ 4K 截图（约 830 万）的 5 倍
+)
 
 // ErrUnsupported 表示这个平台没有实现（Windows 留空实现，设置项也隐藏）。
 var ErrUnsupported = errors.New("这个平台暂不支持图片文字识别")
@@ -33,10 +39,18 @@ func Text(data []byte) (string, error) {
 	if len(data) > MaxBytes {
 		return "", fmt.Errorf("图片超过 %d MB，跳过识别", MaxBytes>>20)
 	}
-	// 再只读文件头校验一遍：损坏/不是图片的字节交给 Vision 会**抛 ObjC 异常**，
-	// 那个异常 Go 侧接不住（进程直接 abort），所以必须在进框架前挡掉。
-	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+	// 进框架前必须**完整解码一遍**：损坏/截断/不是图片的字节交给 Vision 会抛 ObjC 异常，
+	// 那个异常 Go 侧接不住（进程直接 abort）。只读文件头（DecodeConfig）挡不住
+	// 「IHDR 完好、IDAT 被截断」这种，所以这里走 image.Decode；顺手拿走宽高做像素上限。
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
 		return "", fmt.Errorf("不是能识别的图片：%w", err)
+	}
+	if cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
+		return "", fmt.Errorf("图片太大（%d×%d，超过 %d 万像素），跳过识别", cfg.Width, cfg.Height, MaxPixels/10000)
+	}
+	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+		return "", fmt.Errorf("图片解不开（可能被截断）：%w", err)
 	}
 	return recognize(data)
 }

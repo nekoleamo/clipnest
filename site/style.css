@@ -60,11 +60,9 @@
   --font-mono:    "JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, Monaco, monospace;
 
   /* 字号阶：只有这些档，别在组件里现编 */
-  --text-hero-cn: 62px; /* 中文 h1：约等于蓝本 97px 拉丁的视觉重量 */
-  /* 英文 h1 单独一档：拉丁字在 432pt 的左栏里要放得下 "Everything you copied,"。
-     中文 62px 直接套英文会折成三行（实测），所以按语言分支给值。 */
-  --text-hero-en: 48px;
-  --text-hero: var(--text-hero-cn);
+  /* h1 字号：默认按中文给（约等于蓝本 97px 拉丁的视觉重量），英文在 html[lang="en"] 里覆盖。
+     拉丁字在 432pt 左栏里要放得下 "Everything you copied,"，直接套 62px 会折成三行（实测）。 */
+  --text-hero: 62px;
   --hero-tracking: -0.02em; /* 中文再压就撞字，这是极限 */
   --hero-leading: 1.12;
   --text-section: 32px;
@@ -175,26 +173,32 @@ html[data-theme="dark"] {
 }
 html[data-theme="light"] { color-scheme: light; }
 
-/* 英文页：左栏多给 80pt（英文标题一行更长），并换用英文那一档字号 */
-html[lang="en"] .hero-split {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+/* 英文页：左栏多给 80pt（英文标题一行更长）。**只在宽屏生效**：
+   单条选择器的特异性（0,2,1）会压过 ≤1080px 那条 .hero-split 单栏规则，
+   导致窄屏英文页仍按两栏排、左栏被固定 440px 挤成 0 宽（390px 视口实测过）。 */
+@media (min-width: 1081px) {
+  html[lang="en"] .hero-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+  }
 }
 
-/* 英文标题：字距可以再紧一点（拉丁字有升降部，-0.03em 不会撞字），字号走英文那一档 */
+/* 英文标题：字距可以再紧一点（拉丁字有升降部，-0.03em 不会撞字），字号单独一档 */
 html[lang="en"] {
   --hero-tracking: -0.03em;
-  --text-hero: var(--text-hero-en);
+  --text-hero: 48px;
 }
 
 /* 移动端只改节奏，不改配色 */
 @media (max-width: 880px) {
-  :root { --text-hero-cn: 50px; --text-hero-en: 36px; --text-section: 26px; --inset: 28px; --section-gap: 72px; }
+  :root { --text-hero: 50px; --text-section: 26px; --inset: 28px; --section-gap: 72px; }
+  html[lang="en"] { --text-hero: 36px; }
 }
 @media (max-width: 640px) {
   :root { --head-gap: 20px; }
 }
 @media (max-width: 480px) {
-  :root { --text-hero-cn: 37px; --text-hero-en: 26px; --inset: 22px; }
+  :root { --text-hero: 37px; --inset: 22px; }
+  html[lang="en"] { --text-hero: 26px; }
 }
 
 /* 增强对比度偏好：把细线加粗，别靠颜色区分 */

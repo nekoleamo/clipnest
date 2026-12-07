@@ -508,7 +508,24 @@ func TestOCRTextStaysLocalAcrossDevices(t *testing.T) {
 	if err := db.SetOCRText(b, items[0].ID, "B 自己认出来的"); err != nil {
 		t.Fatal(err)
 	}
+
+	// 真正有风险的是**反向合并**：B 的那条比 A 新时，mergeItem 会 UPDATE 整行，
+	// 要看它不会把 A 本地的 ocr_text 冲成空。先把 B 顶到更晚，再把 B 的包回灌给 A。
+	time.Sleep(2 * time.Millisecond)
+	if err := db.Touch(b, items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := ExportChanges(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyChanges(a, changes); err != nil {
+		t.Fatal(err)
+	}
 	if got := db.OCRText(a, res.ID); got != "这张截图里的字只留本机" {
-		t.Fatalf("A 上的识别文字被改动了：%q", got)
+		t.Fatalf("反向合并把 A 的识别文字冲掉了：%q", got)
+	}
+	if got := db.OCRText(b, items[0].ID); got != "B 自己认出来的" {
+		t.Fatalf("B 的识别文字被 A 的包改动了：%q", got)
 	}
 }

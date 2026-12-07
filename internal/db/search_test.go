@@ -316,7 +316,8 @@ func TestTimeFilterPlanHasNoTempBTree(t *testing.T) {
 	seed(t, database, 40)
 	since := "2026-01-01T00:00:00.000Z"
 	until := "2027-01-01T00:00:00.000Z"
-	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}}
+	no := false // app 里「不过滤敏感」是 nil；这里用 false 让 SQL 真的多一条 sensitive = 0
+	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}, Sensitive: &no}
 	sqlText, values := searchSQL("银河系", filter)
 	for _, detail := range planOf(t, database, sqlText, values...) {
 		if strings.Contains(detail, "TEMP B-TREE") {

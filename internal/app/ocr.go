@@ -20,9 +20,6 @@ import (
 // recognizeImage 是识别入口：测试里换成假实现，免得单测依赖 Vision。
 var recognizeImage = ocr.Text
 
-// ocrMaxBytes 是送进识别的图片上限：4MB 以上的图 Vision 会吃满内存，收益也低。
-const ocrMaxBytes = 4 << 20
-
 // ocrQueue 是排队等识别的条目（有界；满了就丢，识别是尽力而为的增强功能）。
 var ocrQueue = make(chan ocrJob, 32)
 
@@ -52,7 +49,7 @@ func (j ocrJob) run() {
 	}
 	path := j.app.Paths.ImageOrigin(strings.TrimSuffix(item.Content, ".png"))
 	info, err := os.Stat(path)
-	if err != nil || info.Size() > ocrMaxBytes {
+	if err != nil || info.Size() > ocr.MaxBytes {
 		logf("OCR skip id=%d size=%d err=%v", j.id, infoSize(info), err)
 		return
 	}

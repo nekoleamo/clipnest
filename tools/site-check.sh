@@ -30,7 +30,13 @@ def check_page(path):
     if '<h4' in html:
         fail.append(f"{path}: 还在用 h4（页脚栏目标题应当是 h3）")
     # <main> 要在 <footer> 之前收尾：粗查一下结构
-    if '<main' in html and html.index('</main>') > html.index('<footer'):
+    end_main = html.find('</main>')
+    foot = html.find('<footer')
+    if end_main == -1:
+        fail.append(f"{path}: 有 <main> 但没有 </main>")
+    elif foot == -1:
+        fail.append(f"{path}: 没找到 <footer>")
+    elif end_main > foot:
         fail.append(f"{path}: </main> 出现在 <footer> 之后")
 
 for p in ('site/index.html', 'site/en/index.html'):
@@ -40,8 +46,8 @@ css = open('site/style.css', encoding='utf-8').read()
 if not re.search(r'\.hero h1 \{[^}]*font-size: var\(--text-hero\)', css, re.S):
     fail.append("site/style.css: .hero h1 应当用 var(--text-hero)（按语言换档）")
 en_blocks = re.findall(r'html\[lang="en"\]\s*\{([^}]*)\}', css)
-if not any('--text-hero: var(--text-hero-en)' in b for b in en_blocks):
-    fail.append('site/style.css: 缺 html[lang="en"] { --text-hero: var(--text-hero-en) } 分支')
+if not any('--text-hero:' in b for b in en_blocks):
+    fail.append('site/style.css: 缺 html[lang="en"] { --text-hero: … } 分支（英文页不能套中文那一档）')
 
 if fail:
     print("❌ 官网结构检查没通过：")

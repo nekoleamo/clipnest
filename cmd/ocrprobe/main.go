@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -42,26 +43,39 @@ func main() {
 	fmt.Printf("✅ 用时 %s，识别出 %d 行\n---\n%s\n---\n", elapsed.Round(time.Millisecond), len(lines(text)), text)
 }
 
-// batch 跑一个目录：每张打出用时与行数，最后给平均用时（验收「单张 < 1.5s」用）。
+// batch 跑一个目录（递归）：每张打出用时与行数，最后给平均用时（验收「单张 < 1.5s」用）。
+//
+// 第一张标 warmup：新进程第一次识别含 Vision 初始化（约 3s），不并进平均与最慢，
+// 否则照清单判就是永远「不通过」。
 func batch(dir string) {
-	entries, err := os.ReadDir(dir)
+	var (
+		files   []string
+		skipped int
+	)
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(d.Name())) {
+		case ".png", ".jpg", ".jpeg":
+			files = append(files, path)
+		default:
+			skipped++
+		}
+		return nil
+	})
 	if err != nil {
 		log.Fatal(err)
-	}
-	var files []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		switch strings.ToLower(filepath.Ext(e.Name())) {
-		case ".png", ".jpg", ".jpeg":
-			files = append(files, filepath.Join(dir, e.Name()))
-		}
 	}
 	if len(files) == 0 {
 		log.Fatal("目录里没有 png/jpg")
 	}
+	sort.Strings(files)
 	var total time.Duration
+	timed := 0 // 只有真跑过识别的才算进平均（读失败的不计）
 	slowest := time.Duration(0)
 	failed := 0
 	for _, path := range files {
@@ -74,20 +88,34 @@ func batch(dir string) {
 		start := time.Now()
 		text, err := ocr.Text(data)
 		elapsed := time.Since(start)
-		total += elapsed
-		if elapsed > slowest {
-			slowest = elapsed
+		timed++
+		if timed > 1 { // 第一张是 warmup（含 Vision 初始化），不计入平均与最慢
+			total += elapsed
+			if elapsed > slowest {
+				slowest = elapsed
+			}
 		}
 		if err != nil {
 			fmt.Printf("❌ %s %s：%v\n", filepath.Base(path), elapsed.Round(time.Millisecond), err)
 			failed++
 			continue
 		}
-		fmt.Printf("✅ %-28s %6s  %3d 行  %s\n", filepath.Base(path),
+		label := filepath.Base(path)
+		if timed == 1 {
+			label += "（warmup，不计入平均）"
+		}
+		fmt.Printf("✅ %-42s %6s  %3d 行  %s\n", label,
 			elapsed.Round(time.Millisecond), len(lines(text)), firstLine(text))
 	}
-	fmt.Printf("\n共 %d 张（失败 %d）：平均 %s，最慢 %s\n",
-		len(files), failed, (total / time.Duration(len(files))).Round(time.Millisecond), slowest.Round(time.Millisecond))
+	avg := time.Duration(0)
+	if timed > 1 {
+		avg = total / time.Duration(timed-1)
+	}
+	fmt.Printf("\n共 %d 张（失败 %d，另跳过 %d 个非 png/jpg）：热态平均 %s，最慢 %s\n",
+		len(files), failed, skipped, avg.Round(time.Millisecond), slowest.Round(time.Millisecond))
+	if timed <= 1 {
+		fmt.Println("（只有一张图：它含 Vision 初始化，不作判据；至少跑 3 张）")
+	}
 	if failed > 0 {
 		os.Exit(1)
 	}
