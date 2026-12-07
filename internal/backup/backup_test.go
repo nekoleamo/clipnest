@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -156,5 +157,62 @@ func TestDefaultNameHasTimestampAndSuffix(t *testing.T) {
 	}
 	if name[len(name)-6:] != ".cnbak" {
 		t.Fatalf("后缀：%s", name)
+	}
+}
+
+// TestBackupRoundtripWithSnippets 含片段的包往返一致；老包（没有 snippets 段）导入不报错。
+func TestBackupRoundtripWithSnippets(t *testing.T) {
+	src := openDB(t)
+	if _, err := db.Upsert(src, model.NewText("一条历史")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateSnippet(src, "会议模板", "今天 {date} 的会改到 {time}"); err != nil {
+		t.Fatal(err)
+	}
+
+	blob, err := ExportBytes(src, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := openDB(t)
+	report, err := ImportBytes(dst, blob, "pw")
+	if err != nil {
+		t.Fatalf("导入失败：%v", err)
+	}
+	if report.SnippetsAdded != 1 {
+		t.Fatalf("片段没导进去：%+v", report)
+	}
+	list, err := db.ListSnippets(dst, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "会议模板" || list[0].Body != "今天 {date} 的会改到 {time}" {
+		t.Fatalf("片段往返不一致：%+v", list)
+	}
+	// 模板原文要原样存着（替换只发生在粘贴路径）
+	if list[0].Body == "今天 2026-12-07 的会改到 09:00" {
+		t.Fatal("库里不该存替换后的文本")
+	}
+
+	// 老包：没有 snippets 段 → 按空处理，不报错
+	var legacy Payload
+	if err := json.Unmarshal([]byte(`{"format":1,"app":"clipnest","created_at":"2026-01-01T00:00:00.000Z","items":[],"groups":[]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := Seal(plain, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst2 := openDB(t)
+	if _, err := ImportBytes(dst2, sealed, "pw"); err != nil {
+		t.Fatalf("老包导入应当成功：%v", err)
+	}
+	if n, _ := db.CountSnippets(dst2); n != 0 {
+		t.Fatalf("老包不该带出片段：%d", n)
 	}
 }

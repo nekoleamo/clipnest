@@ -25,6 +25,8 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 
+	"github.com/google/uuid"
+
 	clipdb "clipnest/internal/db"
 	"clipnest/internal/paths"
 )
@@ -88,13 +90,25 @@ type Payload struct {
 	CreatedAt string  `json:"created_at"`
 	Items     []Item  `json:"items"`
 	Groups    []Group `json:"groups"`
+	// Snippets 是片段模板（v7 之后才有）。老包缺这一段就按空处理。
+	Snippets []Snippet `json:"snippets,omitempty"`
+}
+
+// Snippet 是备份里的一条片段（模板原文，不替换占位符）。
+type Snippet struct {
+	Name      string `json:"name"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // ImportReport 是导入结果。
 type ImportReport struct {
-	Inserted       int
-	Skipped        int
-	GroupsInserted int
+	Inserted        int
+	Skipped         int
+	GroupsInserted  int
+	SnippetsAdded   int
+	SnippetsSkipped int
 }
 
 // Seal 加密一段明文，返回容器字节（magic + salt + nonce + ciphertext）。
@@ -254,7 +268,25 @@ func collect(db *sql.DB) (Payload, error) {
 		}
 		out.Groups = append(out.Groups, g)
 	}
-	return out, groups.Err()
+	if err := groups.Err(); err != nil {
+		return out, err
+	}
+
+	// 片段：只备份没删的（墓碑是本机同步状态，不写进备份）
+	snips, err := db.Query(`SELECT name, body, created_at, updated_at FROM snippets
+		WHERE deleted_at IS NULL ORDER BY id`)
+	if err != nil {
+		return out, err
+	}
+	defer snips.Close()
+	for snips.Next() {
+		var sn Snippet
+		if err := snips.Scan(&sn.Name, &sn.Body, &sn.CreatedAt, &sn.UpdatedAt); err != nil {
+			return out, err
+		}
+		out.Snippets = append(out.Snippets, sn)
+	}
+	return out, snips.Err()
 }
 
 // Import 从 path 导入：只补齐缺失条目，不覆盖本地已有的同哈希条目。
@@ -328,6 +360,25 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 			return report, err
 		}
 		report.Inserted++
+	}
+
+	// 片段：同名的跳过（片段没有内容哈希，名字就是人去重的依据）
+	for _, sn := range payload.Snippets {
+		var exists int
+		if err := tx.QueryRow("SELECT count(*) FROM snippets WHERE name = ? AND deleted_at IS NULL", sn.Name).
+			Scan(&exists); err != nil {
+			return report, err
+		}
+		if exists > 0 {
+			report.SnippetsSkipped++
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO snippets(sid, name, body, created_at, updated_at, meta_at)
+			VALUES (?, ?, ?, ?, ?, ?)`,
+			uuid.NewString(), sn.Name, sn.Body, sn.CreatedAt, sn.UpdatedAt, sn.UpdatedAt); err != nil {
+			return report, err
+		}
+		report.SnippetsAdded++
 	}
 
 	if err := tx.Commit(); err != nil {

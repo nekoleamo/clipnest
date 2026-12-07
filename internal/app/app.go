@@ -113,6 +113,12 @@ type App struct {
 	// pending 是本帧要延后执行的动作（改动数据、发命令），由 runPending 统一跑
 	pending []func()
 
+	// —— 片段库（面板第二块内容）——
+	panelMode int          // modeHistory / modeSnippets
+	snippets  []db.Snippet // 片段列表缓存（每轮 loadSnippets 重查）
+	snipSel   int          // 片段选中下标
+	snipEdit  snippetEdit  // 片段编辑器草稿
+
 	// —— 筛选、分组、多选、备注 ——
 	// kindFilter 是顶部筛选：0 全部 / 1 收藏 / 2 置顶 / 3 图片 / 4 文件
 	kindFilter int
@@ -177,6 +183,8 @@ type probes struct {
 	plain func(Row)
 	// paste 在普通粘贴时把 row 交出去（测试里不碰真剪贴板）
 	paste func(Row)
+	// snippet 在复制/粘贴片段时把**替换后**的文本交出去（测试里不碰真剪贴板）
+	snippet func(text string)
 }
 
 // New 建好应用（不启动窗口）。

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"clipnest/internal/backup"
 	"clipnest/internal/db"
@@ -366,5 +367,82 @@ func TestReadLimitedRejectsOversize(t *testing.T) {
 	ok := bytes.Repeat([]byte("x"), 1024)
 	if data, err := readLimited(bytes.NewReader(ok)); err != nil || len(data) != 1024 {
 		t.Fatalf("正常大小应当读出来：%v len=%d", err, len(data))
+	}
+}
+
+// TestSnippetSyncPropagates 片段新增/改名/删除都靠独立的那一段增量传播，且 meta_at 新者胜。
+func TestSnippetSyncPropagates(t *testing.T) {
+	a, b := openDB(t), openDB(t)
+
+	id, err := db.CreateSnippet(a, "会议模板", "今天 {date} 开会")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A -> B：新增
+	changes, err := ExportSnippets(a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := ApplySnippets(b, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SnippetsInserted != 1 {
+		t.Fatalf("B 上没插入：%+v", report)
+	}
+	list, _ := db.ListSnippets(b, "")
+	if len(list) != 1 || list[0].Name != "会议模板" {
+		t.Fatalf("B 上的片段：%+v", list)
+	}
+
+	// 改名后再增量：只发变化的那一条，B 上应当更新成新名字
+	time.Sleep(2 * time.Millisecond) // 时间戳只到毫秒，别让 meta_at 打平
+	if err := db.UpdateSnippet(a, id, "会议模板 v2", "改到 {time}"); err != nil {
+		t.Fatal(err)
+	}
+	since := list[0].MetaAt
+	changes, err = ExportSnippets(a, &since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 {
+		t.Fatalf("增量应当只有 1 条，实际 %d", len(changes))
+	}
+	if report, err = ApplySnippets(b, changes); err != nil {
+		t.Fatal(err)
+	}
+	if report.SnippetsUpdated != 1 {
+		t.Fatalf("B 上没更新：%+v", report)
+	}
+	list, _ = db.ListSnippets(b, "")
+	if len(list) != 1 || list[0].Name != "会议模板 v2" {
+		t.Fatalf("改名没传过去：%+v", list)
+	}
+
+	// 删除传播：B 上也看不到，但留墓碑
+	time.Sleep(2 * time.Millisecond)
+	if err := db.DeleteSnippet(a, id); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = ExportSnippets(a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err = ApplySnippets(b, changes); err != nil {
+		t.Fatal(err)
+	}
+	if report.SnippetsDeleted != 1 {
+		t.Fatalf("删除没传播：%+v", report)
+	}
+	if list, _ := db.ListSnippets(b, ""); len(list) != 0 {
+		t.Fatalf("B 上还看得到已删片段：%+v", list)
+	}
+	// 再用旧数据回灌一次：不能复活
+	if _, err := ApplySnippets(b, changes[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := db.ListSnippets(b, ""); len(list) != 0 {
+		t.Fatalf("已删的片段被旧数据复活了：%+v", list)
 	}
 }

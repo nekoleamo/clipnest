@@ -317,7 +317,12 @@ func (a *App) SetQuery(q string) {
 		a.searchTimer.Stop()
 		a.searchTimer = nil
 	}
+	mode := a.panelMode
 	a.mu.Unlock()
+	if mode == modeSnippets {
+		a.loadSnippets()
+		return
+	}
 	a.Refresh()
 }
 
@@ -1104,6 +1109,10 @@ func (a *App) ResetPanelState() {
 	// 备注编辑器回到「没有正在编辑的条目」
 	a.noteFor = 0
 	a.noteDraft = ""
+	// 片段：回到历史视图，编辑草稿与选中都清掉
+	a.panelMode = modeHistory
+	a.snipSel = 0
+	a.snipEdit = snippetEdit{}
 	// 上一轮排在帧末尾的动作（点击/菜单回调）没跑完就不会跑了，
 	// 留着会在下一次渲染时冒出来（症状：刚唤出就选中/粘贴了一条）
 	a.pending = nil

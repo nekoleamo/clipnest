@@ -27,6 +27,7 @@ var migrations = []func(*sql.Tx) error{
 	sqlMigration(v4),
 	sqlMigration(v5),
 	migrateV6,
+	sqlMigration(v7),
 }
 
 // sqlMigration 把一段 SQL 变成一个迁移步骤。
@@ -184,6 +185,24 @@ func migrateV6(tx *sql.Tx) error {
 		WHERE content_len = 0`)
 	return err
 }
+
+// v7：片段库。与 items 完全分开的一张表（模板不是历史），同步自己一套增量。
+//
+// sid 是跨设备稳定标识（uuid）：片段允许改名，"按名字对齐"会把自己改名变成新增+删除。
+// deleted_at 是软删墓碑：删除靠它传播，PruneSnippetTombstones 定期清太老的。
+const v7 = `
+CREATE TABLE IF NOT EXISTS snippets (
+  id         INTEGER PRIMARY KEY,
+  sid        TEXT NOT NULL UNIQUE,
+  name       TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  meta_at    TEXT NOT NULL DEFAULT '',
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS snippets_meta ON snippets(meta_at);
+`
 
 // hasColumn 查表里有没有这一列。
 func hasColumn(tx *sql.Tx, table, column string) (bool, error) {

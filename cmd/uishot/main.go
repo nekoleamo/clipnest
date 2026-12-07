@@ -32,6 +32,7 @@ func main() {
 	prefs := flag.Bool("prefs", false, "渲染设置窗而不是面板")
 	glass := flag.Bool("glass", false, "模拟毛玻璃材质（面板真实形态）")
 	tab := flag.Int("tab", 0, "设置窗左栏分类（0 通用 / 1 历史 / 2 同步 / 3 分组 / 4 备份 / 5 关于）")
+	snips := flag.Bool("snips", false, "渲染面板的「片段」视图而不是历史列表")
 	src := flag.String("src", "", "设置窗里「更新源」的取值（github/gitee/custom，空=默认）")
 	flag.Parse()
 
@@ -55,6 +56,15 @@ func main() {
 	seed(a, p)
 	a.Refresh()
 	a.Select(*index)
+	if *snips {
+		if _, err := db.CreateSnippet(a.Store.DB, "会议纪要开头", "今天 {date} 的会，结论如下："); err != nil {
+			log.Fatal(err)
+		}
+		if _, err := db.CreateSnippet(a.Store.DB, "邮件落款", "此致\n敬礼\n nekoleamo"); err != nil {
+			log.Fatal(err)
+		}
+		a.SetMode(app.ModeSnippets)
+	}
 
 	view := a.PanelView
 	if *prefs {

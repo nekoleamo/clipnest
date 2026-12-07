@@ -147,13 +147,18 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 	if err != nil {
 		return report, err
 	}
+	snippets, err := ExportSnippets(db, since)
+	if err != nil {
+		return report, err
+	}
 	exportedAt := model.Now()
-	if len(changes) > 0 {
+	if len(changes) > 0 || len(snippets) > 0 {
 		pkg := Package{
 			Version:    FormatVersion,
 			DeviceID:   deviceID,
 			ExportedAt: exportedAt,
 			Changes:    changes,
+			Snippets:   snippets,
 		}
 		plain, err := MarshalPackage(pkg)
 		if err != nil {
@@ -166,7 +171,7 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 		if err := transport.Put(freePackageName(deviceID, exportedAt, names), sealed); err != nil {
 			return report, err
 		}
-		report.Pushed = len(pkg.Changes)
+		report.Pushed = len(pkg.Changes) + len(pkg.Snippets)
 		report.BlobsPushed = pushBlobs(transport, db, p, pkg.Changes)
 	}
 	// 没有变更也要记时间点，否则下次会把老变更再发一遍。
@@ -207,12 +212,20 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 			continue
 		}
 		skipLogged.Delete(name) // 这一包能读了，以后再有新错就立刻记
-		report.Pulled += len(pkg.Changes)
+		report.Pulled += len(pkg.Changes) + len(pkg.Snippets)
 		applied, err := ApplyChanges(db, pkg.Changes)
 		if err != nil {
 			return report, err
 		}
 		report.Applied.merge(applied)
+		// 片段是独立的一段：按 sid 对齐、meta_at 更新的那份说了算
+		if len(pkg.Snippets) > 0 {
+			snipApplied, err := ApplySnippets(db, pkg.Snippets)
+			if err != nil {
+				return report, err
+			}
+			report.Applied.merge(snipApplied)
+		}
 		report.BlobsPulled += pullBlobs(transport, db, p, pkg.Changes)
 		// 吃起来哪一包就记到哪：下一轮不再重复下载（合并是幂等的，重复也没事，只是费流量）
 		at := stampOf(pkg.ExportedAt)

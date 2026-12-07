@@ -51,6 +51,20 @@ type Package struct {
 	DeviceID   string   `json:"device_id"`
 	ExportedAt string   `json:"exported_at"`
 	Changes    []Change `json:"changes"`
+	// Snippets 是片段的增量（独立于 items：片段按 sid 对齐、不走去重、也不进历史裁剪）。
+	// 老版本包没有这一段，按空处理。
+	Snippets []SnippetChange `json:"snippets,omitempty"`
+}
+
+// SnippetChange 是一次片段变更；Deleted 为真时只需要 SID 与 MetaAt。
+type SnippetChange struct {
+	SID       string `json:"sid"`
+	Name      string `json:"name,omitempty"`
+	Body      string `json:"body,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	MetaAt    string `json:"meta_at"`
+	Deleted   bool   `json:"deleted,omitempty"`
 }
 
 // ApplyReport 是合并结果。
@@ -59,12 +73,21 @@ type ApplyReport struct {
 	Updated  int
 	Skipped  int
 	Deleted  int
+	// 片段单独计数（它们与条目是两套东西，混在一起看不清到底动了什么）
+	SnippetsInserted int
+	SnippetsUpdated  int
+	SnippetsDeleted  int
 }
 
 // Changed 报告这次合并有没有真的改动数据。
-func (r ApplyReport) Changed() bool { return r.Inserted+r.Updated+r.Deleted > 0 }
+func (r ApplyReport) Changed() bool {
+	return r.Inserted+r.Updated+r.Deleted+r.SnippetsInserted+r.SnippetsUpdated+r.SnippetsDeleted > 0
+}
 
 func (r *ApplyReport) merge(other ApplyReport) {
+	r.SnippetsInserted += other.SnippetsInserted
+	r.SnippetsUpdated += other.SnippetsUpdated
+	r.SnippetsDeleted += other.SnippetsDeleted
 	r.Inserted += other.Inserted
 	r.Updated += other.Updated
 	r.Skipped += other.Skipped
@@ -149,6 +172,93 @@ const (
 	mergedUpdated
 	mergedSkipped
 )
+
+// ExportSnippets 导出「自 since 之后变化」的片段（含墓碑）；since 为 nil 表示全量。
+func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
+	sinceAt := ""
+	if since != nil {
+		sinceAt = *since
+	}
+	rows, err := db.Query(`SELECT sid, name, body, created_at, updated_at, meta_at, ifnull(deleted_at, '')
+		FROM snippets WHERE meta_at >= ? ORDER BY meta_at, id`, sinceAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SnippetChange
+	for rows.Next() {
+		var (
+			c       SnippetChange
+			deleted string
+		)
+		if err := rows.Scan(&c.SID, &c.Name, &c.Body, &c.CreatedAt, &c.UpdatedAt, &c.MetaAt, &deleted); err != nil {
+			return nil, err
+		}
+		c.Deleted = deleted != ""
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ApplySnippets 合并对端的片段增量：按 sid 对齐，meta_at 更新的那份说了算。
+func ApplySnippets(db *sql.DB, changes []SnippetChange) (ApplyReport, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return ApplyReport{}, err
+	}
+	defer tx.Rollback()
+
+	var report ApplyReport
+	for _, c := range changes {
+		if c.SID == "" {
+			report.Skipped++
+			continue
+		}
+		var (
+			localID int64
+			localAt string
+		)
+		err := tx.QueryRow("SELECT id, meta_at FROM snippets WHERE sid = ?", c.SID).Scan(&localID, &localAt)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if c.Deleted {
+				report.Skipped++
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO snippets(sid, name, body, created_at, updated_at, meta_at)
+				VALUES (?, ?, ?, ?, ?, ?)`,
+				c.SID, c.Name, c.Body, c.CreatedAt, c.UpdatedAt, c.MetaAt); err != nil {
+				return report, err
+			}
+			report.SnippetsInserted++
+		case err != nil:
+			return report, err
+		default:
+			if c.MetaAt <= localAt {
+				report.Skipped++ // 本地这份不旧，别用旧数据盖回去
+				continue
+			}
+			if c.Deleted {
+				if _, err := tx.Exec("UPDATE snippets SET deleted_at = ?, meta_at = ? WHERE id = ?",
+					c.MetaAt, c.MetaAt, localID); err != nil {
+					return report, err
+				}
+				report.SnippetsDeleted++
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE snippets SET name = ?, body = ?, updated_at = ?, meta_at = ?
+				WHERE id = ?`, c.Name, c.Body, c.UpdatedAt, c.MetaAt, localID); err != nil {
+				return report, err
+			}
+			report.SnippetsUpdated++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return report, err
+	}
+	return report, nil
+}
 
 // ApplyChanges 把别人的变更合并进本地库（一个事务）。
 func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {

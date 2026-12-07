@@ -203,6 +203,13 @@ func (a *App) panelView(c *ui.Context) {
 		a.bindKeys(root, c)
 
 		ui.Row(c).Grow(1).Gap(8).Children(func() {
+			if a.mode() == modeSnippets {
+				a.snippetListView(c, l)
+				if l.showPreview {
+					a.snippetPreviewView(c, l)
+				}
+				return
+			}
 			a.listView(c, l)
 			if l.showPreview {
 				a.previewView(c, l)
@@ -271,6 +278,10 @@ func (a *App) searchField(c *ui.Context) ui.Element {
 		if in.Submitted() {
 			a.later(func() {
 				a.FlushTypedQuery() // 先把还没跑完的搜索落地，粘贴的必须是眼前这份列表里选中的
+				if a.mode() == modeSnippets {
+					a.PasteSnippet()
+					return
+				}
 				if row, ok := a.Selected(); ok {
 					a.Paste(row)
 				}
@@ -334,6 +345,19 @@ func (a *App) filterBar(c *ui.Context, l panelLayout) ui.Element {
 	// 这一行留白处可以拖着走（frameless 面板没有标题栏）
 	bar := ui.Row(c).Height(26).Gap(8).AlignItems(ui.Center).DragWindow()
 	bar.Children(func() {
+		// 历史 / 片段：片段是另一套内容，切过去时类型筛选与分组都不适用
+		mode := a.mode()
+		modeNow := mode
+		if ui.Segmented(c, &modeNow, "历史", "片段").Changed() {
+			m := modeNow
+			a.later(func() { a.SetMode(m) })
+		}
+		if mode == modeSnippets {
+			if ui.Button(c, "＋ 新建片段").Clicked() {
+				a.later(a.StartSnippetCreate)
+			}
+			return
+		}
 		if ui.Segmented(c, &kindNow, labels...).Changed() {
 			k := kindNow
 			a.later(func() { a.SetKindFilter(k) })
@@ -418,10 +442,32 @@ func (a *App) bindKeys(root ui.Element, c *ui.Context) {
 			a.Dismiss()
 		}
 	})
-	root.OnShortcut(0, ui.KeyDown, func() { a.Move(1) })
-	root.OnShortcut(0, ui.KeyUp, func() { a.Move(-1) })
-	root.OnShortcut(0, ui.KeyRight, func() { a.Move(1) })
-	root.OnShortcut(0, ui.KeyLeft, func() { a.Move(-1) })
+	move := func(delta int) {
+		if a.mode() == modeSnippets {
+			a.MoveSnippetSel(delta)
+			return
+		}
+		a.Move(delta)
+	}
+	root.OnShortcut(0, ui.KeyDown, func() { move(1) })
+	root.OnShortcut(0, ui.KeyUp, func() { move(-1) })
+	root.OnShortcut(0, ui.KeyRight, func() { move(1) })
+	root.OnShortcut(0, ui.KeyLeft, func() { move(-1) })
+	// ⌘N / ⌘C 在片段模式下是「新建 / 复制片段」
+	root.OnShortcut(ui.Cmd, ui.KeyN, func() {
+		if a.mode() == modeSnippets {
+			a.StartSnippetCreate()
+		}
+	})
+	root.OnShortcut(ui.Cmd, ui.KeyC, func() {
+		if a.mode() == modeSnippets {
+			a.CopySnippet()
+			return
+		}
+		if row, ok := a.Selected(); ok {
+			a.Copy(row)
+		}
+	})
 	// Home/End 不绑：焦点几乎总在搜索框里，单行输入框会把这两个键当「光标到行首/行尾」吃掉，
 	// root 上的绑定永远收不到（实测过）。翻页用 PgUp/PgDn，它们能穿过输入框。
 	root.OnShortcut(0, ui.KeyPageUp, func() { a.MovePage(-1) })
@@ -430,10 +476,15 @@ func (a *App) bindKeys(root ui.Element, c *ui.Context) {
 	// ⌘Z 不绑：焦点在搜索框里时它被输入框当作「撤销输入」吃掉（实测），
 	// 撤销删除只走筛选栏那个「撤销删除」按钮（删完 10 秒内出现）。
 
-	root.OnShortcut(ui.Cmd, ui.KeyD, rowAction(func(r Row) bool {
-		a.DeleteMarked(r, true) // 有勾选就删勾选的，否则删当前这条
-		return true
-	}))
+	root.OnShortcut(ui.Cmd, ui.KeyD, func() {
+		if a.mode() == modeSnippets {
+			a.DeleteSelectedSnippet()
+			return
+		}
+		if row, ok := a.Selected(); ok {
+			a.DeleteMarked(row, true) // 有勾选就删勾选的，否则删当前这条
+		}
+	})
 	// ⌘A 不绑：焦点在搜索框里时它被输入框当成「全选文本」吃掉（⇧⌘A 也一样），
 	// 全选走右键菜单。勾选单靠 ⌘/Ctrl 点击。
 	root.OnShortcut(ui.Cmd, ui.KeyP, rowAction(func(r Row) bool { return a.ToggleFlag(r, FlagPinned) }))
