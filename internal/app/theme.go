@@ -15,9 +15,9 @@ import (
 
 // 字号阶梯（规格书 §4：caption 11 / footnote 12 / body 13.2→13 / heading 14.1→14 / title 20.7→16）。
 // 光学系数 0.9412 已并入取整，别在调用处再乘。
+// 最小的文字档是 10pt：9pt 中文在 Retina 上已经发虚，全部并入 fsTiny。
 const (
-	fsMicro    = 9  // 序号角标、×N、时间戳
-	fsTiny     = 10 // 计数、快捷键提示
+	fsTiny     = 10 // 计数、时间戳、快捷键提示
 	fsCaption  = 11 // 标签、次要说明
 	fsFootnote = 12 // 列表摘要、备注框
 	fsBody     = 13 // 正文、输入框

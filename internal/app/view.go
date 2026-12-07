@@ -203,7 +203,7 @@ func (a *App) panelView(c *ui.Context) {
 		a.bindKeys(root, c)
 
 		ui.Row(c).Grow(1).Gap(8).Children(func() {
-			a.listView(c)
+			a.listView(c, l)
 			if l.showPreview {
 				a.previewView(c, l)
 			}
@@ -293,6 +293,7 @@ type panelLayout struct {
 	showCount     bool    // 筛选栏右侧的「共 N 条」
 	compactFilter bool    // 筛选标签用短文案
 	compactHints  bool    // 底部提示用短文案
+	compactRows   bool    // 列表行回落到单行（面板太窄时省纵向空间）
 }
 
 // layoutFor 按宽度决定放得下什么：720（默认）全给；窄了先省条数、再收预览，最后只留列表。
@@ -304,6 +305,7 @@ func layoutFor(w float32) panelLayout {
 		l.showCount = false
 		l.compactFilter = true
 		l.compactHints = true
+		l.compactRows = true // 两行式一行要 44pt，没预览栏时纵向很紧，回落单行
 	case w < 620: // 预览很窄，筛选与提示都用短文案
 		l.previewW = 180
 		l.showCount = false
@@ -327,7 +329,7 @@ func (a *App) filterBar(c *ui.Context, l panelLayout) ui.Element {
 	kindNow := kind
 	labels := []string{"全部", "收藏", "置顶", "图片", "文件", "敏感"}
 	if l.compactFilter {
-		labels = []string{"全部", "★", "📌", "图", "件", "🔒"}
+		labels = []string{"全部", "收藏", "置顶", "图", "件", "敏感"} // 窄档用单字，emoji 跨端不一致
 	}
 	// 这一行留白处可以拖着走（frameless 面板没有标题栏）
 	bar := ui.Row(c).Height(26).Gap(8).AlignItems(ui.Center).DragWindow()
@@ -461,8 +463,20 @@ func (a *App) bindKeys(root ui.Element, c *ui.Context) {
 	}
 }
 
+// rowMarkLineH 是列表行第二行的固定高度：两行式靠它稳住行高（图标与 10pt 小字都放进这条线里）。
+const rowMarkLineH = 15
+
+// metaColor 是列表行第二行的文字色：选中行用正文色，未选中用正文色的 72%——
+// 毛玻璃合成到深色窗口上之后 62% 会糊，72% 还压得住「降噪」的目的（真机 + headless 合成各看过一次）。
+func metaColor(fg ui.Color, th *ui.Theme, selected bool) ui.Color {
+	if selected {
+		return th.Text
+	}
+	return th.Text.Alpha(0.72)
+}
+
 // listView 是左栏列表。
-func (a *App) listView(c *ui.Context) {
+func (a *App) listView(c *ui.Context, l panelLayout) {
 	th := c.Theme()
 	pal := colorsOf(c)
 	q := a.Query()
@@ -499,12 +513,10 @@ func (a *App) listView(c *ui.Context) {
 					// 行底透明：画布（以及它背后的毛玻璃材质）透上来，层次靠选中/勾选叠色
 					bg := ui.Transparent
 					if index == sel {
-						bg = th.Accent
+						// 整行铺满强调色对毛玻璃太压（材质全被盖住），改成淡色底 + 左侧强调条
+						bg = th.Accent.Alpha(0.16)
 					}
 					fg := th.Text
-					if index == sel {
-						fg = th.AccentText
-					}
 
 					rowID := row.ID
 					marked := markedSet[row.ID]
@@ -561,48 +573,83 @@ func (a *App) listView(c *ui.Context) {
 						}
 					}
 					rowEl.Children(func() {
-						ui.Row(c).Fill().Gap(sp1).Children(func() {
+						// 面板很窄（没有预览栏）时回落单行：两行式一行 44pt，纵向不够用
+						if l.compactRows {
+							ui.Row(c).FillWidth().Gap(sp1).AlignItems(ui.Center).Children(func() {
+								if index == sel {
+									ui.Box(c).Size(3, 18).Radius(2).Background(th.AccentText)
+								}
+								if row.ThumbPath != "" {
+									if b := bitmapFor(row.ThumbPath); b != nil {
+										ui.Image(c, b).Size(thumbSize, thumbSize).Fit(ui.Contain).Radius(4)
+									}
+								}
+								meta := metaColor(fg, th, index == sel)
+								if index < 9 {
+									ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(12)
+								}
+								var sumEl ui.Element
+								sumEl = a.summaryText(c, row.Summary, q, fg, th).FontSize(fsCaption).TextColor(fg).Grow(1).Ellipsis("…").
+									OnClick(func() {
+										mods := sumEl.ClickModifiers()
+										a.later(func() { clicked(mods) })
+									}).
+									ContextMenu(func(m *ui.Menu) { a.rowMenu(m, row) })
+								if sumEl.DoubleClicked() {
+									a.later(dblPaste)
+								}
+								for _, icon := range rowMarks(row) {
+									rowMark(c, icon, meta)
+								}
+							})
+							return
+						}
+						ui.Row(c).Fill().Gap(sp2).AlignItems(ui.Center).Children(func() {
+							// 选中行左侧的强调条：填色之外再给一条，扫视时更容易锁定当前行
+							if index == sel {
+								ui.Box(c).Size(3, rowMarkLineH+6).Radius(2).Background(th.AccentText)
+							}
 							if row.ThumbPath != "" {
 								if b := bitmapFor(row.ThumbPath); b != nil {
 									ui.Image(c, b).Size(thumbSize, thumbSize).Fit(ui.Contain).Radius(4)
 								}
 							}
-							if marked {
-								ui.Text(c, "✓").FontSize(fsTiny).TextColor(fg)
-							} else if index < 9 {
-								ui.Text(c, Slot(index)).FontSize(fsMicro).TextColor(fg)
-							}
-							ui.Text(c, row.Tag).FontSize(fsTiny).TextColor(fg)
-							if row.GroupName != "" {
-								ui.Text(c, "#"+row.GroupName).FontSize(fsMicro).TextColor(fg)
-							}
-							if row.Note != "" {
-								ui.Text(c, "📝").FontSize(fsMicro).TextColor(fg)
-							}
-							mark := ""
-							if row.Pinned {
-								mark += "📌 "
-							}
-							if row.Favorite {
-								mark += "★ "
-							}
-							if row.Sensitive {
-								mark += "🔒 "
-							}
-							var sumEl ui.Element
-							sumEl = a.summaryText(c, mark+row.Summary, q, fg, th).FontSize(fsFootnote).TextColor(fg).Grow(1).Ellipsis("…").
-								OnClick(func() {
-									mods := sumEl.ClickModifiers()
-									a.later(func() { clicked(mods) })
-								}).
-								ContextMenu(func(m *ui.Menu) { a.rowMenu(m, row) })
-							if sumEl.DoubleClicked() {
-								a.later(dblPaste)
-							}
-							if row.UseCount > 1 {
-								ui.Text(c, fmt.Sprintf("×%d", row.UseCount)).FontSize(fsMicro).TextColor(fg)
-							}
-							ui.Text(c, row.Time).FontSize(fsMicro).TextColor(fg)
+							ui.Column(c).Grow(1).Gap(2).Children(func() {
+								// 第一行：摘要为主（勾选标记放最前，一眼能看出这行被批量选上了）
+								ui.Row(c).FillWidth().Gap(sp1).AlignItems(ui.Center).Children(func() {
+									if marked {
+										ui.Text(c, "✓").FontSize(fsCaption).TextColor(fg)
+									}
+									var sumEl ui.Element
+									sumEl = a.summaryText(c, row.Summary, q, fg, th).FontSize(fsFootnote).TextColor(fg).Grow(1).Ellipsis("…").
+										OnClick(func() {
+											mods := sumEl.ClickModifiers()
+											a.later(func() { clicked(mods) })
+										}).
+										ContextMenu(func(m *ui.Menu) { a.rowMenu(m, row) })
+									if sumEl.DoubleClicked() {
+										a.later(dblPaste)
+									}
+								})
+								// 第二行：标签 / 分组 / 时间 / 次数 / 状态标记，统一 fsTiny 降噪色
+								ui.Row(c).FillWidth().Gap(sp1).Height(rowMarkLineH).AlignItems(ui.Center).Children(func() {
+									meta := metaColor(fg, th, index == sel)
+									if index < 9 {
+										ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(12)
+									}
+									ui.Text(c, row.Tag).FontSize(fsTiny).TextColor(meta)
+									if row.GroupName != "" {
+										ui.Text(c, "#"+row.GroupName).FontSize(fsTiny).TextColor(meta)
+									}
+									ui.Text(c, row.Time).FontSize(fsTiny).TextColor(meta)
+									if row.UseCount > 1 {
+										ui.Text(c, fmt.Sprintf("×%d", row.UseCount)).FontSize(fsTiny).TextColor(meta)
+									}
+									for _, icon := range rowMarks(row) {
+										rowMark(c, icon, meta)
+									}
+								})
+							})
 						})
 					})
 				}
@@ -725,7 +772,7 @@ func (a *App) previewHeader(c *ui.Context, row Row, th *ui.Theme) ui.Element {
 	pal := colorsOf(c)
 	head := ui.Row(c).Fill().Height(20).Gap(sp1).AlignItems(ui.Center)
 	head.Children(func() {
-		ui.Badge(c, row.Tag).Background(pal.hover).TextColor(pal.textMuted).FontSize(fsMicro)
+		ui.Badge(c, row.Tag).Background(pal.hover).TextColor(pal.textMuted).FontSize(fsTiny)
 		meta := row.Time
 		if row.UseCount > 1 {
 			meta += fmt.Sprintf(" · 用过 %d 次", row.UseCount)
@@ -735,18 +782,8 @@ func (a *App) previewHeader(c *ui.Context, row Row, th *ui.Theme) ui.Element {
 			ui.Text(c, "· 创建 "+row.CreatedAt).FontSize(fsTiny).TextColor(th.TextMuted)
 		}
 		ui.Box(c).Grow(1)
-		mark := ""
-		if row.Pinned {
-			mark += "📌"
-		}
-		if row.Favorite {
-			mark += "★"
-		}
-		if row.Sensitive {
-			mark += "🔒"
-		}
-		if mark != "" {
-			ui.Text(c, mark).FontSize(fsCaption).TextColor(th.Accent)
+		for _, icon := range rowMarks(row) {
+			rowMark(c, icon, th.Accent)
 		}
 	})
 	return head

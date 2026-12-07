@@ -100,7 +100,21 @@ func seed(a *app.App, p paths.Paths) {
 	addImage(a, p, 1600, 400, "wide")
 	addImage(a, p, 128, 128, "small")
 	upsert(model.NewItem{Kind: model.KindFiles, Content: "/tmp/a.txt\n/tmp/b.txt", FileTypes: "ff"})
-	upsert(model.NewText("第二条文本：把 purego 那半天的活做"))
+	res, err := db.Upsert(a.Store.DB, model.NewText("第二条文本：把 purego 那半天的活做"))
+	if err != nil {
+		log.Fatalf("入库失败：%v", err)
+	}
+	// 一条带全套标记的：置顶 / 收藏 / 敏感 / 备注都打开，用来看第二行的图标与对齐
+	yes := true
+	note := "这条以后怎么找"
+	if err := db.UpdateMeta(a.Store.DB, res.ID, db.MetaPatch{
+		Pinned: &yes, Favorite: &yes, Sensitive: &yes, Note: &note,
+	}); err != nil {
+		log.Fatalf("改元数据失败：%v", err)
+	}
+	if gid, err := db.EnsureGroup(a.Store.DB, "工作"); err == nil {
+		_ = db.UpdateMeta(a.Store.DB, res.ID, db.MetaPatch{GroupID: &gid})
+	}
 }
 
 // addImage 造一张纯色图，写进 images/origin 并入库。

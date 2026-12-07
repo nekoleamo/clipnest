@@ -138,6 +138,15 @@ func TestKeyboardMoveScrollsSelectionIntoView(t *testing.T) {
 	tester := ui.NewTester(a.PanelView, 720, 560)
 	tester.Frame()
 
+	// 行高从渲染里量（列表行是两行式，别再写死 28）
+	top0, ok0 := tester.Find("条目编号 " + itoaPad(59))
+	top1, ok1 := tester.Find("条目编号 " + itoaPad(58))
+	if !ok0 || !ok1 {
+		t.Fatal("首帧没渲染出前两行")
+	}
+	rowH := top1.Y - top0.Y
+	listTop := top0.Y
+
 	// 用键盘往下走 25 行：选中的行必须还在面板可见区域内
 	for i := 0; i < 25; i++ {
 		tester.KeyDown(ui.KeyDown)
@@ -158,11 +167,15 @@ func TestKeyboardMoveScrollsSelectionIntoView(t *testing.T) {
 	if a.ListScroll.Y <= 0 {
 		t.Fatalf("列表没滚动：Y=%.1f（视口高 %.0f）", a.ListScroll.Y, a.listViewH)
 	}
-	// 选中行的底部不能超出一屏（按行高与滚动量核对）
-	rowH := float32(28)
-	top := float32(sel)*rowH - a.ListScroll.Y
-	if top < 0 || top+rowH > a.listViewH+1 {
-		t.Fatalf("选中行没完全露出来：top=%.1f 视口=%.1f 滚动=%.1f", top, a.listViewH, a.ListScroll.Y)
+	// 选中行的摘要文字必须整行落在列表视口里
+	text, ok := tester.Find("条目编号 " + itoaPad(59-sel))
+	if !ok {
+		t.Fatalf("选中行（sel=%d）没渲染出来", sel)
+	}
+	// rowH 是相邻两行文字的 Y 差，含行间 2px 间距；行底 = text.Y + rowH - 2
+	if text.Y < listTop-1 || text.Y+rowH-2 > listTop+a.listViewH+1 {
+		t.Fatalf("选中行没完全露出来：y=%.1f 行高=%.1f 视口顶=%.1f 视口高=%.1f 滚动=%.1f",
+			text.Y, rowH, listTop, a.listViewH, a.ListScroll.Y)
 	}
 }
 

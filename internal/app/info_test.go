@@ -62,8 +62,9 @@ func TestRowShowsGroupAndNote(t *testing.T) {
 	if _, ok := tester.Find("#工作"); !ok {
 		t.Fatal("列表行里没有分组标签")
 	}
-	if _, ok := tester.Find("📝"); !ok {
-		t.Fatal("列表行里没有备注标记")
+	// 备注标记现在是内联 SVG（图标不是文本，tester.Find 找不到），直接验「该带哪几个标记」的判定
+	if marks := rowMarks(Row{Note: "这条以后怎么找"}); len(marks) != 1 || marks[0] != IconNote {
+		t.Fatalf("备注标记不对：%v", marks)
 	}
 }
 

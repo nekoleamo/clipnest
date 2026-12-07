@@ -330,22 +330,22 @@ func (a *App) rowOfPreview(p db.PreviewItem) Row {
 
 func (a *App) rowOf(item model.Item) Row {
 	row := Row{
-		ID:        item.ID,
-		Kind:      item.Kind,
-		Tag:       TagOf(item.Kind),
-		Summary:   SummaryOf(item),
-		Time:      model.RelativeTime(item.UpdatedAt),
-		CreatedAt: model.DateTime(item.CreatedAt),
-		Width:     item.Width,
-		Height:    item.Height,
-		Pinned:    item.Pinned,
-		Favorite:  item.Favorite,
-		Sensitive: item.Sensitive,
-		UseCount:  item.UseCount,
+		ID:         item.ID,
+		Kind:       item.Kind,
+		Tag:        TagOf(item.Kind),
+		Summary:    SummaryOf(item),
+		Time:       model.RelativeTime(item.UpdatedAt),
+		CreatedAt:  model.DateTime(item.CreatedAt),
+		Width:      item.Width,
+		Height:     item.Height,
+		Pinned:     item.Pinned,
+		Favorite:   item.Favorite,
+		Sensitive:  item.Sensitive,
+		UseCount:   item.UseCount,
 		Content:    item.Content,
 		ContentLen: db.RuneLen(item.Content),
 		Note:       item.Note,
-		GroupID:   item.GroupID,
+		GroupID:    item.GroupID,
 	}
 	if item.Kind == model.KindImage {
 		hash := strings.TrimSuffix(item.Content, ".png")
