@@ -471,3 +471,44 @@ func TestOCRTextNotInSyncPackage(t *testing.T) {
 		t.Fatalf("识别文字混进了同步包：%s", plain)
 	}
 }
+
+// TestOCRTextStaysLocalAcrossDevices 双机走一轮真实同步（LocalTransport）：条目过去了，
+// 识别文字留在本机（对端 ocr_text 为空），对端自己识别后才会有。
+func TestOCRTextStaysLocalAcrossDevices(t *testing.T) {
+	remote := filepath.Join(t.TempDir(), "remote")
+	a, b := openDB(t), openDB(t)
+
+	res, err := db.Upsert(a, model.NewImage("shot.png", 800, 600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetOCRText(a, res.ID, "这张截图里的字只留本机"); err != nil {
+		t.Fatal(err)
+	}
+
+	tA := NewLocalTransport(remote)
+	if err := tA.Put("A.json", mustSeal(t, a)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncRound(b, tA, "B", tempPaths(t, "b"), backup.Plain, backup.Plain); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := db.Query(b, "", db.Filter{}, db.DefaultPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("B 上条目数 %d", len(items))
+	}
+	if got := db.OCRText(b, items[0].ID); got != "" {
+		t.Fatalf("识别文字跟着同步过去了：%q", got)
+	}
+	// 对端自己识别之后才有，而且只影响本机
+	if err := db.SetOCRText(b, items[0].ID, "B 自己认出来的"); err != nil {
+		t.Fatal(err)
+	}
+	if got := db.OCRText(a, res.ID); got != "这张截图里的字只留本机" {
+		t.Fatalf("A 上的识别文字被改动了：%q", got)
+	}
+}

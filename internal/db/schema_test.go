@@ -251,3 +251,73 @@ func TestMigrateBackfillsContentHead(t *testing.T) {
 		t.Fatalf("字数 %d，期望 %d", n, len([]rune(long)))
 	}
 }
+
+// TestUpgradeFromV6AddsSnippetsAndOCR 老库（v6：没有片段表、没有 ocr_text、FTS 只有两列）逐步升上来：
+// 片段表出现、历史条数不变、识别文字能被搜到。
+func TestUpgradeFromV6AddsSnippetsAndOCR(t *testing.T) {
+	database, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	if err := tune(database); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO items(content_hash, kind, content, created_at, updated_at, meta_at)
+		VALUES ('h1','text','升级前就在的历史','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟 v6 的库：片段表与 ocr_text 都不存在，FTS 只有 (content, note)
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS snippets`,
+		`DROP TRIGGER IF EXISTS items_fts_ai`,
+		`DROP TRIGGER IF EXISTS items_fts_ad`,
+		`DROP TRIGGER IF EXISTS items_fts_au`,
+		`DROP TABLE IF EXISTS items_fts`,
+		`ALTER TABLE items DROP COLUMN ocr_text`,
+		`CREATE VIRTUAL TABLE items_fts USING fts5(content, note, content='items', content_rowid='id', tokenize='trigram')`,
+		`PRAGMA user_version = 6`,
+	} {
+		if _, err := database.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	if err := Migrate(database); err != nil {
+		t.Fatalf("升级失败：%v", err)
+	}
+	if v, _ := Version(database); v != SchemaVersion {
+		t.Fatalf("版本 %d，期望 %d", v, SchemaVersion)
+	}
+	if !tableExists(t, database, "snippets") {
+		t.Fatal("升级后没有片段表")
+	}
+	var n int64
+	if err := database.QueryRow("SELECT count(*) FROM items").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("升级后历史条数变了：%d", n)
+	}
+
+	// 升级后写识别文字，FTS（三列）要能搜到
+	var id int64
+	if err := database.QueryRow("SELECT id FROM items").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetOCRText(database, id, "升级之后才有的识别文字"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Query(database, "识别文字", Filter{}, DefaultPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != id {
+		t.Fatalf("升级后按识别文字搜不到：%+v", got)
+	}
+}

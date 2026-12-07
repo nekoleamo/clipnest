@@ -20,9 +20,6 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// recognizeMaxBytes 是送进识别的图片上限（调用方也会拦，这里是最后一道）。
-const recognizeMaxBytes = 4 << 20
-
 // recognitionLanguages 是识别语言顺序：中文优先，再把英文带上（代码/URL 里全是英文）。
 var recognitionLanguages = []string{"zh-Hans", "zh-Hant", "en-US"}
 
@@ -72,9 +69,6 @@ const (
 // 用池子时实测会在 drain 阶段偶发 SIGSEGV（fault 0x10，进程直接崩），而识别是后台增强功能，
 // 崩一次就是整个 app 没；显式 release 的释放顺序完全可控，没有这个风险。
 func recognize(image []byte) (string, error) {
-	if len(image) > recognizeMaxBytes {
-		return "", fmt.Errorf("图片超过 %d MB，跳过识别", recognizeMaxBytes)
-	}
 	v, err := engine()
 	if err != nil {
 		return "", err

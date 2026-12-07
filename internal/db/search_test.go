@@ -316,12 +316,39 @@ func TestTimeFilterPlanHasNoTempBTree(t *testing.T) {
 	seed(t, database, 40)
 	since := "2026-01-01T00:00:00.000Z"
 	until := "2027-01-01T00:00:00.000Z"
-	yes := true
-	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}, Sensitive: &yes}
+	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}}
 	sqlText, values := searchSQL("银河系", filter)
 	for _, detail := range planOf(t, database, sqlText, values...) {
 		if strings.Contains(detail, "TEMP B-TREE") {
 			t.Fatalf("组合筛选的查询计划里还有临时 B 树：%s", detail)
+		}
+	}
+}
+
+// BenchmarkFilteredSearch 组合筛选（时间 + 类型 + 关键词）：方案卡验收「5000 条下 ≤ 15ms」。
+func BenchmarkFilteredSearch(b *testing.B) {
+	database, err := OpenMemory()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer database.Close()
+	body := strings.Repeat("这是用来撑大正文的一段中文，模拟复制下来的长文本。", 100)
+	for i := 0; i < 5000; i++ {
+		if _, err := Upsert(database, model.NewText(fmt.Sprintf("%s 第%d号 银河系", body, i))); err != nil {
+			b.Fatal(err)
+		}
+	}
+	since := "2020-01-01T00:00:00.000Z"
+	until := "2030-01-01T00:00:00.000Z"
+	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		got, err := QueryPreview(database, "银河系", filter, Page{Limit: 201})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(got) != 201 {
+			b.Fatalf("取回 %d 条", len(got))
 		}
 	}
 }

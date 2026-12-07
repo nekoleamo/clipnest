@@ -506,3 +506,43 @@ func TestBulkDeleteTx(t *testing.T) {
 		t.Fatalf("单事务（%v）居然不比逐条（%v）快，说明批量路径又退回逐条事务了", bulk, perRow)
 	}
 }
+
+// TestHistoryMaintenanceLeavesSnippetsAlone 裁剪与清空只动 items：片段条数一条不少。
+func TestHistoryMaintenanceLeavesSnippetsAlone(t *testing.T) {
+	s := newStore(t)
+	if _, err := db.CreateSnippet(s.DB, "会议模板", "今天 {date} 开会"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateSnippet(s.DB, "邮件落款", "此致 敬礼"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := s.Record(Captured{Text: "历史 " + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := s.Prune(2); err != nil {
+		t.Fatalf("裁剪失败：%v", err)
+	}
+	if n, _ := db.CountSnippets(s.DB); n != 2 {
+		t.Fatalf("裁剪把片段带走了：%d", n)
+	}
+
+	if _, err := s.PruneOlderThan("2999-01-01T00:00:00.000Z"); err != nil {
+		t.Fatalf("按天清理失败：%v", err)
+	}
+	if n, _ := db.CountSnippets(s.DB); n != 2 {
+		t.Fatalf("按天清理把片段带走了：%d", n)
+	}
+
+	if _, err := s.ClearAll(); err != nil {
+		t.Fatalf("清空失败：%v", err)
+	}
+	if n, _ := db.CountSnippets(s.DB); n != 2 {
+		t.Fatalf("清空历史把片段带走了：%d", n)
+	}
+	if n, _ := s.Count(); n != 0 {
+		t.Fatalf("历史没清干净：%d", n)
+	}
+}
