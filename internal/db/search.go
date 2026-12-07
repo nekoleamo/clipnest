@@ -23,6 +23,10 @@ type Filter struct {
 	Favorite  *bool
 	Pinned    *bool
 	Sensitive *bool // nil = 不过滤；false = 排除敏感条目
+	// Since / Until 是 updated_at 的区间（时间筛选）：Since 含（>=），Until 不含（<）。
+	// 时间戳是固定宽度的 UTC 字符串，字符串比较就等于时间比较。
+	Since *string
+	Until *string
 }
 
 // Page 是分页。
@@ -132,6 +136,14 @@ func whereClause(q string, filter Filter) (string, []any) {
 	if filter.Sensitive != nil {
 		parts = append(parts, "sensitive = ?")
 		values = append(values, boolInt(*filter.Sensitive))
+	}
+	if filter.Since != nil {
+		parts = append(parts, "updated_at >= ?")
+		values = append(values, *filter.Since)
+	}
+	if filter.Until != nil {
+		parts = append(parts, "updated_at < ?")
+		values = append(values, *filter.Until)
 	}
 
 	if len(parts) == 0 {

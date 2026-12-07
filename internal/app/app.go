@@ -122,6 +122,11 @@ type App struct {
 	// —— 筛选、分组、多选、备注 ——
 	// kindFilter 是顶部筛选：0 全部 / 1 收藏 / 2 置顶 / 3 图片 / 4 文件
 	kindFilter int
+	// timeFilter 是时间筛选档位（timeAll/timeToday/timeWeek/timeMonth/timeCustom）；
+	// timeFrom/timeTo 是自定义档的 YYYY-MM-DD（本地日期，含首含尾）
+	timeFilter int
+	timeFrom   string
+	timeTo     string
 	// groupFilter 是分组筛选："" 全部、"\x00" 未分组、其它为分组名
 	groupFilter string
 	groups      []db.Group // 分组缓存（每次 Refresh 一起刷新）

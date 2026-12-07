@@ -305,23 +305,27 @@ type panelLayout struct {
 	compactFilter bool    // 筛选标签用短文案
 	compactHints  bool    // 底部提示用短文案
 	compactRows   bool    // 列表行回落到单行（面板太窄时省纵向空间）
+	filterWrap    bool    // 筛选栏拆两行（一行塞不下）
 }
 
 // layoutFor 按宽度决定放得下什么：720（默认）全给；窄了先省条数、再收预览，最后只留列表。
 func layoutFor(w float32) panelLayout {
 	l := panelLayout{showPreview: true, previewW: previewWidth, showCount: true}
 	switch {
-	case w < 500: // 只剩列表
+	case w < 560: // 只剩列表（类型分段 + 时间 + 分组一行放不下）
 		l.showPreview = false
 		l.showCount = false
 		l.compactFilter = true
 		l.compactHints = true
+		l.filterWrap = true
 		l.compactRows = true // 两行式一行要 44pt，没预览栏时纵向很紧，回落单行
+		l.filterWrap = true
 	case w < 620: // 预览很窄，筛选与提示都用短文案
 		l.previewW = 180
 		l.showCount = false
 		l.compactFilter = true
 		l.compactHints = true
+		l.filterWrap = true
 	case w < 700: // 预览收窄
 		l.previewW = 220
 		l.showCount = false
@@ -342,25 +346,82 @@ func (a *App) filterBar(c *ui.Context, l panelLayout) ui.Element {
 	if l.compactFilter {
 		labels = []string{"全部", "收藏", "置顶", "图", "件", "敏感"} // 窄档用单字，emoji 跨端不一致
 	}
+	// 太窄时一行塞不下（6 个类型分段 + 时间 + 分组 ≈ 500pt），拆两行
+	if l.filterWrap {
+		col := ui.Column(c).Gap(6).DragWindow()
+		col.Children(func() {
+			a.filterFirst(c, l, kindNow, labels)
+			if a.mode() != modeSnippets {
+				a.filterSecond(c, l, groupNow, th)
+			}
+		})
+		return col
+	}
 	// 这一行留白处可以拖着走（frameless 面板没有标题栏）
 	bar := ui.Row(c).Height(26).Gap(8).AlignItems(ui.Center).DragWindow()
 	bar.Children(func() {
-		// 历史 / 片段：片段是另一套内容，切过去时类型筛选与分组都不适用
-		mode := a.mode()
-		modeNow := mode
-		if ui.Segmented(c, &modeNow, "历史", "片段").Changed() {
-			m := modeNow
-			a.later(func() { a.SetMode(m) })
-		}
-		if mode == modeSnippets {
-			if ui.Button(c, "＋ 新建片段").Clicked() {
-				a.later(a.StartSnippetCreate)
-			}
+		a.filterFirst(c, l, kindNow, labels)
+		if a.mode() == modeSnippets {
 			return
 		}
-		if ui.Segmented(c, &kindNow, labels...).Changed() {
-			k := kindNow
-			a.later(func() { a.SetKindFilter(k) })
+		a.filterSecond(c, l, groupNow, th)
+	})
+	return bar
+}
+
+// filterFirst 是筛选栏的第一组：历史/片段开关 + 类型分段（片段模式下换成「新建片段」）。
+func (a *App) filterFirst(c *ui.Context, l panelLayout, kindNow int, labels []string) {
+	mode := a.mode()
+	modeNow := mode
+	if ui.Segmented(c, &modeNow, "历史", "片段").Changed() {
+		m := modeNow
+		a.later(func() { a.SetMode(m) })
+	}
+	if mode == modeSnippets {
+		if ui.Button(c, "＋ 新建片段").Clicked() {
+			a.later(a.StartSnippetCreate)
+		}
+		return
+	}
+	if ui.Segmented(c, &kindNow, labels...).Changed() {
+		k := kindNow
+		a.later(func() { a.SetKindFilter(k) })
+	}
+}
+
+// filterSecond 是筛选栏的第二组：时间筛选 + 分组 + 撤销/全选/条数。
+func (a *App) filterSecond(c *ui.Context, l panelLayout, groupNow string, th *ui.Theme) {
+	{
+		// 时间筛选：全部 / 今天 / 近 7 天 / 近 30 天 / 自定义
+		timeNow, fromNow, toNow := a.TimeFilterState()
+		choice := timeFilterLabels[timeNow]
+		timeW := float32(112)
+		if l.compactFilter {
+			timeW = 88
+		}
+		ui.Select(c, &choice, timeFilterLabels).Width(timeW)
+		if choice != timeFilterLabels[timeNow] {
+			mode := TimeFilterOf(choice)
+			a.later(func() {
+				if mode == timeCustom {
+					a.StartTimeCustom()
+					return
+				}
+				a.SetTimeFilter(mode)
+			})
+		}
+		if timeNow == timeCustom {
+			// 自定义区间：两个日期输入（不弹日历：frameless 面板里的 popover 没实测过）
+			df := ui.Row(c).Gap(4).AlignItems(ui.Center)
+			df.Children(func() {
+				ui.TextInput(c, &fromNow).Placeholder("起 2026-12-01").Width(96).FontSize(fsTiny)
+				ui.Text(c, "→").FontSize(fsTiny).TextColor(th.TextMuted)
+				ui.TextInput(c, &toNow).Placeholder("止 2026-12-07").Width(96).FontSize(fsTiny)
+			})
+			if fromNow != a.TimeFrom() || toNow != a.TimeTo() {
+				f, t := fromNow, toNow
+				a.later(func() { a.SetTimeRange(f, t) })
+			}
 		}
 		groups := a.Groups()
 		if len(groups) > 0 {
@@ -423,8 +484,7 @@ func (a *App) filterBar(c *ui.Context, l panelLayout) ui.Element {
 		}
 		// 剩下的空白当窗口拖拽把手（比手指还好用，且点不到任何控件）
 		ui.Box(c).Grow(1).FillHeight().DragWindow()
-	})
-	return bar
+	}
 }
 
 // bindKeys 绑定面板的键盘动作（焦点在搜索框里也要能生效）。

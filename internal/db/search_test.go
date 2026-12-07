@@ -309,3 +309,19 @@ func BenchmarkSearch(b *testing.B) {
 		}
 	}
 }
+
+// TestTimeFilterPlanHasNoTempBTree 时间筛选 + 关键词 + 类型筛选叠加时，顺序仍由 items_order 给出。
+func TestTimeFilterPlanHasNoTempBTree(t *testing.T) {
+	database := openTest(t)
+	seed(t, database, 40)
+	since := "2026-01-01T00:00:00.000Z"
+	until := "2027-01-01T00:00:00.000Z"
+	yes := true
+	filter := Filter{Since: &since, Until: &until, Kinds: []model.ItemKind{model.KindText}, Sensitive: &yes}
+	sqlText, values := searchSQL("银河系", filter)
+	for _, detail := range planOf(t, database, sqlText, values...) {
+		if strings.Contains(detail, "TEMP B-TREE") {
+			t.Fatalf("组合筛选的查询计划里还有临时 B 树：%s", detail)
+		}
+	}
+}

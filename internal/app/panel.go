@@ -140,9 +140,53 @@ func selAfterRefresh(sel int, keepID int64, rows []Row) int {
 // 分组筛选里代表「未分组」的哨兵值（分组名不可能含 \x00）。
 const groupNone = "\x00"
 
+// 时间筛选的档位。
+const (
+	timeAll = iota
+	timeToday
+	timeWeek
+	timeMonth
+	timeCustom
+)
+
+// timeFilterLabels 是筛选栏里那一排文案。
+var timeFilterLabels = []string{"全部时间", "今天", "近 7 天", "近 30 天", "自定义"}
+
+// timeBounds 按档位算出 updated_at 的区间（Since 含、Until 不含，UTC 字符串）。
+//
+// "今天" 从**本地**时区当天 00:00 算起：用户心里的"今天"是本地的今天。
+// 区间用 [今天 00:00, 明天 00:00) 而不是"24 小时前"，跨天与夏令时都不会留空档。
+func timeBounds(mode int, now time.Time, from, to string) (since, until *string) {
+	local := now.In(time.Local)
+	dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	at := func(t time.Time) *string {
+		s := t.UTC().Format(model.TimeLayout)
+		return &s
+	}
+	switch mode {
+	case timeToday:
+		return at(dayStart), at(dayStart.AddDate(0, 0, 1))
+	case timeWeek:
+		return at(dayStart.AddDate(0, 0, -6)), nil
+	case timeMonth:
+		return at(dayStart.AddDate(0, 0, -29)), nil
+	case timeCustom:
+		var s, u *string
+		if t, err := time.ParseInLocation("2006-01-02", from, time.Local); err == nil {
+			s = at(t)
+		}
+		if t, err := time.ParseInLocation("2006-01-02", to, time.Local); err == nil {
+			u = at(t.AddDate(0, 0, 1)) // 结束那天也算在内
+		}
+		return s, u
+	}
+	return nil, nil
+}
+
 // currentFilterLocked 把 UI 上的筛选状态翻成 db.Filter（调用方持锁）。
 func (a *App) currentFilterLocked() db.Filter {
 	var f db.Filter
+	f.Since, f.Until = timeBounds(a.timeFilter, time.Now(), a.timeFrom, a.timeTo)
 	switch a.kindFilter {
 	case 1:
 		yes := true
@@ -192,6 +236,73 @@ func (a *App) SetGroupFilter(name string) {
 	a.limit = PageSize
 	a.mu.Unlock()
 	a.Refresh()
+}
+
+// TimeFilterOf 把下拉里的文案翻回档位。
+func TimeFilterOf(label string) int {
+	for i, name := range timeFilterLabels {
+		if name == label {
+			return i
+		}
+	}
+	return timeAll
+}
+
+// TimeFrom / TimeTo 是自定义区间的当前值（视图回填输入框用）。
+func (a *App) TimeFrom() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timeFrom
+}
+
+// TimeTo 见 TimeFrom。
+func (a *App) TimeTo() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timeTo
+}
+
+// StartTimeCustom 切到自定义区间：默认给「最近 7 天」，用户再改。
+func (a *App) StartTimeCustom() {
+	a.mu.Lock()
+	if a.timeFrom == "" || a.timeTo == "" {
+		now := time.Now().In(time.Local)
+		a.timeTo = now.Format("2006-01-02")
+		a.timeFrom = now.AddDate(0, 0, -6).Format("2006-01-02")
+	}
+	a.timeFilter = timeCustom
+	a.sel = 0
+	a.limit = PageSize
+	a.mu.Unlock()
+	a.Refresh()
+}
+
+// SetTimeFilter 切换时间筛选并重查。
+func (a *App) SetTimeFilter(mode int) {
+	a.mu.Lock()
+	a.timeFilter = mode
+	a.sel = 0
+	a.limit = PageSize
+	a.mu.Unlock()
+	a.Refresh()
+}
+
+// SetTimeRange 设置自定义区间的起止（YYYY-MM-DD，本地日期，含首含尾）并重查。
+func (a *App) SetTimeRange(from, to string) {
+	a.mu.Lock()
+	a.timeFrom, a.timeTo = from, to
+	a.timeFilter = timeCustom
+	a.sel = 0
+	a.limit = PageSize
+	a.mu.Unlock()
+	a.Refresh()
+}
+
+// TimeFilterState 返回时间筛选档位与自定义区间（给视图用）。
+func (a *App) TimeFilterState() (int, string, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.timeFilter, a.timeFrom, a.timeTo
 }
 
 // FilterState 返回当前的筛选状态（给视图用）。

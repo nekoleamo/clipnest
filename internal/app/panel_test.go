@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"clipnest/internal/db"
+	"clipnest/internal/model"
 )
 
 // TestToggleAction 快捷键三态：不可见就唤出、被盖住就拿到最前、在前面就收起。
@@ -166,5 +167,49 @@ func TestTypedSearchDebounced(t *testing.T) {
 			t.Fatalf("防抖到期后没查到：%+v", rows)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestTimeFilterBoundaries 时间筛选的边界：今天只收 [本地今天 00:00, 明天 00:00)。
+// 昨天最后一毫秒那条不能混进来，今天 00:00 整那条必须进来（跨天与夏令时都不留空档）。
+func TestTimeFilterBoundaries(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().In(time.Local)
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+
+	yesterday := record(t, a, "昨天最后一刻")
+	today := record(t, a, "今天零点整")
+	setUpdatedAt(t, a, yesterday, day.Add(-time.Millisecond))
+	setUpdatedAt(t, a, today, day)
+
+	a.SetTimeFilter(timeToday)
+	rows := a.Rows()
+	if len(rows) != 1 || rows[0].ID != today {
+		t.Fatalf("今天这一档应当只命中今天零点那条：%+v", rows)
+	}
+
+	// 自定义区间含首含尾：昨天到今天应当两条都在
+	a.SetTimeRange(day.AddDate(0, 0, -1).Format("2006-01-02"), day.Format("2006-01-02"))
+	if rows := a.Rows(); len(rows) != 2 {
+		t.Fatalf("自定义区间应当两条都在：%d 条", len(rows))
+	}
+	// 只到昨天：今天那条排在外
+	a.SetTimeRange(day.AddDate(0, 0, -1).Format("2006-01-02"), day.AddDate(0, 0, -1).Format("2006-01-02"))
+	if rows := a.Rows(); len(rows) != 1 || rows[0].ID != yesterday {
+		t.Fatalf("只查昨天应当命中昨天那条：%+v", rows)
+	}
+	// 回到全部
+	a.SetTimeFilter(timeAll)
+	if rows := a.Rows(); len(rows) != 2 {
+		t.Fatalf("全部时间应当两条都在：%d", len(rows))
+	}
+}
+
+// setUpdatedAt 直接把某条的 updated_at 挪到指定时刻（测边界用）。
+func setUpdatedAt(t *testing.T, a *App, id int64, at time.Time) {
+	t.Helper()
+	if _, err := a.Store.DB.Exec("UPDATE items SET updated_at = ?, meta_at = ? WHERE id = ?",
+		at.UTC().Format(model.TimeLayout), at.UTC().Format(model.TimeLayout), id); err != nil {
+		t.Fatal(err)
 	}
 }
