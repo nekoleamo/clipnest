@@ -31,12 +31,30 @@ func (a *App) Refresh() {
 	}
 	a.mu.Unlock()
 
+	result := a.fetchRows(q, filter, limit)
+	if result.err != nil {
+		logf("QUERY ERROR %v", result.err)
+		a.SetStatus("❌ 读库失败：" + result.err.Error())
+		return
+	}
+	a.applyRows(q, kind, group, limit, result)
+}
+
+// queryResult 是一次列表查询的结果（只装数据，不含任何 UI 状态，所以可以在后台 goroutine 里拼）。
+type queryResult struct {
+	rows    []Row
+	groups  []db.Group
+	hasMore bool
+	total   int64
+	err     error
+}
+
+// fetchRows 跑一次列表查询。**不碰 a.mu 保护的状态**，可以在后台线程跑（搜索就是这么做的）。
+func (a *App) fetchRows(q string, filter db.Filter, limit int) queryResult {
 	// 多取一条：取回来比 limit 多，说明还有下一页
 	items, err := db.QueryPreview(a.Store.DB, q, filter, db.Page{Limit: int64(limit) + 1})
 	if err != nil {
-		logf("QUERY ERROR %v", err)
-		a.SetStatus("❌ 读库失败：" + err.Error())
-		return
+		return queryResult{err: err}
 	}
 	groups, err := db.ListGroups(a.Store.DB)
 	if err != nil {
@@ -73,9 +91,13 @@ func (a *App) Refresh() {
 		}
 		rows = append(rows, row)
 	}
+	return queryResult{rows: rows, groups: groups, hasMore: hasMore, total: total}
+}
 
+// applyRows 把查询结果落进状态（主线程或后台线程都行，内部持锁）。
+func (a *App) applyRows(q string, kind int, group string, limit int, r queryResult) {
 	a.mu.Lock()
-	a.viewRefreshLocked(q, kind, group, limit, rows, groups, hasMore, total)
+	a.viewRefreshLocked(q, kind, group, limit, r.rows, r.groups, r.hasMore, r.total)
 	a.mu.Unlock()
 	a.invalidate()
 }
@@ -192,12 +214,109 @@ func (a *App) ClearQuery() {
 	a.FocusSearch()
 }
 
-// SetQuery 改搜索词并重查。
+// searchDebounce 是搜索输入的防抖窗口：连打不查，停手 150ms 才查。
+const searchDebounce = 150 * time.Millisecond
+
+// SetQueryTyped 搜索框每变一次调用：词立刻生效（输入框每帧从 a.query 回填，晚了会打不进去），
+// 查库防抖 150ms 并丢到后台跑。
+func (a *App) SetQueryTyped(q string) {
+	a.mu.Lock()
+	if a.query != q {
+		a.query = q
+		a.sel = 0
+		a.limit = PageSize
+	}
+	a.searchGen++ // 打字就换代：正在飞的结果回来时会发现自己是旧的
+	gen := a.searchGen
+	if a.searchTimer != nil {
+		a.searchTimer.Stop()
+	}
+	a.searchTimer = time.AfterFunc(searchDebounce, func() { a.runTypedQuery(gen) })
+	a.mu.Unlock()
+}
+
+// runTypedQuery 把防抖到期的搜索送后台查（主线程不阻塞）。
+func (a *App) runTypedQuery(gen int) {
+	a.mu.Lock()
+	if a.searchTimer != nil {
+		a.searchTimer.Stop()
+		a.searchTimer = nil
+	}
+	if gen != a.searchGen {
+		a.mu.Unlock()
+		return // 期间又打了字，这一次不作数，等新那一次
+	}
+	q, kind, group := a.query, a.kindFilter, a.groupFilter
+	limit := a.limit
+	if limit < PageSize {
+		limit = PageSize
+	}
+	filter := a.currentFilterLocked()
+	a.mu.Unlock()
+
+	go func() {
+		a.applySearchResult(gen, q, kind, group, limit, a.fetchRows(q, filter, limit))
+	}()
+}
+
+// applySearchResult 结果回来时先校验「代」：不是最新的就整份丢掉。
+func (a *App) applySearchResult(gen int, q string, kind int, group string, limit int, r queryResult) {
+	a.mu.Lock()
+	stale := gen != a.searchGen
+	a.mu.Unlock()
+	if stale {
+		logf("SEARCH drop stale gen=%d now=%d q=%q", gen, a.SearchGen(), q)
+		return
+	}
+	if r.err != nil {
+		logf("QUERY ERROR %v", r.err)
+		a.SetStatus("❌ 读库失败：" + r.err.Error())
+		return
+	}
+	a.applyRows(q, kind, group, limit, r)
+}
+
+// FlushTypedQuery 立刻把攒着的搜索跑完（回车要粘贴、收起面板、重置面板前都要调一次）。
+// 这条路径是**同步**的：紧接着就要读列表（粘贴选中的那行），不能等后台。
+func (a *App) FlushTypedQuery() {
+	a.mu.Lock()
+	if a.searchTimer == nil {
+		a.mu.Unlock()
+		return
+	}
+	a.searchTimer.Stop()
+	a.searchTimer = nil
+	gen := a.searchGen
+	q, kind, group := a.query, a.kindFilter, a.groupFilter
+	limit := a.limit
+	if limit < PageSize {
+		limit = PageSize
+	}
+	filter := a.currentFilterLocked()
+	a.mu.Unlock()
+
+	r := a.fetchRows(q, filter, limit)
+	a.applySearchResult(gen, q, kind, group, limit, r)
+}
+
+// SearchGen 返回当前搜索代号（测试与日志用）。
+func (a *App) SearchGen() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.searchGen
+}
+
+// SetQuery 改搜索词并重查（同步；测试与「清空搜索」这类按钮用）。
 func (a *App) SetQuery(q string) {
 	a.mu.Lock()
 	a.query = q
 	a.sel = 0
 	a.limit = PageSize
+	a.searchGen++
+	if a.searchTimer != nil {
+		a.searchTimer.Stop()
+		a.searchTimer = nil
+	}
 	a.mu.Unlock()
 	a.Refresh()
 }
@@ -970,7 +1089,8 @@ func (a *App) dropTopAfter(w *mygo.Window) {
 // 面板只是 Hide 不是销毁，所以搜索词、选中行、筛选、滚动位置、备注草稿这些
 // 都会跨「收起→再唤出」留着；不清的话再次呼出看到的就是上次退出时的样子。
 func (a *App) ResetPanelState() {
-	a.FlushNote() // 没落盘的备注先写掉，再清草稿
+	a.FlushTypedQuery() // 攒着的搜索先跑完，免得收起时列表还停在旧词上
+	a.FlushNote()       // 没落盘的备注先写掉，再清草稿
 	a.mu.Lock()
 	a.query = ""
 	a.sel = 0
@@ -1038,7 +1158,8 @@ func (a *App) Dismiss() {
 	if w == nil {
 		return
 	}
-	a.FlushNote() // 收起前把备注写完，下次唤出才看得到
+	a.FlushTypedQuery() // 收起前把搜索跑完
+	a.FlushNote()       // 收起前把备注写完，下次唤出才看得到
 	logf("DISMISS")
 	w.Hide()
 	a.mu.Lock()

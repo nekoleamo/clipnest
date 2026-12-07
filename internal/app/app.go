@@ -126,6 +126,10 @@ type App struct {
 	// noteTimer/noteQueued 是「边打字边落盘」的防抖：300ms 没新键入才真写库
 	noteTimer  *time.Timer
 	noteQueued notePending
+	// searchTimer/searchGen 是搜索的防抖与「代」：连打不查，停手 150ms 才查；
+	// 查询在后台 goroutine 里跑，回来时代已经翻过去的结果直接丢（否则旧词的结果会盖掉新词的）
+	searchTimer *time.Timer
+	searchGen   int
 	// paused 为 true 时不再采集（托盘里手动暂停；只在内存里，重启恢复）
 	paused bool
 	// status 是面板底栏那句提示；syncMsg 是同步写给底栏的（有就优先显示）

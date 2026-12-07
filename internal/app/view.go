@@ -190,10 +190,11 @@ func (a *App) searchField(c *ui.Context) ui.Element {
 		a.bindSearchInput(&a.searchInput, c)
 		if in.Changed() {
 			typed := q
-			a.later(func() { a.SetQuery(typed) })
+			a.later(func() { a.SetQueryTyped(typed) })
 		}
 		if in.Submitted() {
 			a.later(func() {
+				a.FlushTypedQuery() // 先把还没跑完的搜索落地，粘贴的必须是眼前这份列表里选中的
 				if row, ok := a.Selected(); ok {
 					a.Paste(row)
 				}

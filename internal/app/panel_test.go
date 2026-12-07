@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -115,4 +116,55 @@ func noteOf(t *testing.T, a *App, id int64) string {
 		return ""
 	}
 	return item.Note
+}
+
+// TestSearchGeneration 连打两次搜索只应用最后一次；过期结果回来时整份丢掉。
+func TestSearchGeneration(t *testing.T) {
+	a := newTestApp(t)
+	record(t, a, "苹果 一条")
+	record(t, a, "香蕉 一条")
+
+	a.SetQueryTyped("苹果")
+	first := a.SearchGen()
+	a.SetQueryTyped("香蕉") // 还没查就又打了字
+	if a.SearchGen() == first {
+		t.Fatal("打字应当换搜索代号")
+	}
+
+	// 第一次的结果姗姗来迟：代已经过期，必须整份丢掉（不能把列表盖回旧词的结果）
+	a.applySearchResult(first, "苹果", 0, "", PageSize,
+		queryResult{rows: []Row{{ID: 1, Content: "苹果 一条"}}, total: 1})
+	if rows := a.Rows(); len(rows) != 2 {
+		t.Fatalf("过期结果被应用了：%d 行", len(rows))
+	}
+
+	// Flush 是同步路径：回车/收起面板前必须立刻拿到最新一份
+	a.FlushTypedQuery()
+	if q := a.Query(); q != "香蕉" {
+		t.Fatalf("搜索词 %q", q)
+	}
+	rows := a.Rows()
+	if len(rows) != 1 || !strings.Contains(rows[0].Content, "香蕉") {
+		t.Fatalf("最新一次搜索的结果不对：%+v", rows)
+	}
+}
+
+// TestTypedSearchDebounced 打字防抖：停手之后结果自己落到列表上（不需要额外刷新）。
+func TestTypedSearchDebounced(t *testing.T) {
+	a := newTestApp(t)
+	record(t, a, "苹果 一条")
+	record(t, a, "香蕉 一条")
+
+	a.SetQueryTyped("香蕉")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		rows := a.Rows()
+		if len(rows) == 1 && strings.Contains(rows[0].Content, "香蕉") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("防抖到期后没查到：%+v", rows)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
