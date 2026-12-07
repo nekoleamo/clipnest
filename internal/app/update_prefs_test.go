@@ -14,9 +14,9 @@ import (
 func TestPrefsUpdateSourceRows(t *testing.T) {
 	a := newTestApp(t)
 
-	t1 := ui.NewTester(a.PrefsView, 620, 720)
+	t1 := ui.NewTester(a.PrefsView, 620, 560)
 	t1.Frame()
-	t1.Frame()
+	pickPrefsTab(t, t1, prefsTabAbout)
 	if _, ok := t1.Find("保存更新源"); !ok {
 		t.Fatal("更新源那行没渲染出来")
 	}
@@ -32,9 +32,9 @@ func TestPrefsUpdateSourceRows(t *testing.T) {
 	a.mu.Lock()
 	a.releaseSourceDraft = ""
 	a.mu.Unlock()
-	t3 := ui.NewTester(a.PrefsView, 620, 720)
+	t3 := ui.NewTester(a.PrefsView, 620, 560)
 	t3.Frame()
-	t3.Frame()
+	pickPrefsTab(t, t3, prefsTabAbout)
 	if _, ok := t3.Find("自动：先查 Gitee，不通再查 GitHub（国内推荐）"); !ok {
 		t.Fatal("自动源没给出说明")
 	}
@@ -47,9 +47,9 @@ func TestPrefsUpdateSourceRows(t *testing.T) {
 	a.mu.Lock()
 	a.releaseSourceDraft = ""
 	a.mu.Unlock()
-	t2 := ui.NewTester(a.PrefsView, 620, 720)
+	t2 := ui.NewTester(a.PrefsView, 620, 560)
 	t2.Frame()
-	t2.Frame()
+	pickPrefsTab(t, t2, prefsTabAbout)
 	if _, ok := t2.Find("API 根"); !ok {
 		t.Fatal("自定义源应当多一行 API 根")
 	}

@@ -83,9 +83,9 @@ func main() {
 		prefs := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "clipnest 设置",
 			Width:     620,
-			Height:    720,
+			Height:    560, // 左栏分类后每页都不长，默认高度不用再顶着 720
 			MinWidth:  520,
-			MinHeight: 420,
+			MinHeight: 460,
 			Hidden:    true,
 			Content:   ui.View(a.PrefsView),
 		})

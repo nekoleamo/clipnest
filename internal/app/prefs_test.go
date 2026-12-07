@@ -21,14 +21,37 @@ import (
 // 于是 + 只能跳一次、− 卡住不动、复选框点了不回勾、输入框打不进字、选项卡选不中。
 // 这几个用例按症状逐条钉住。
 
-// newPrefsTester 起一个设置窗的无头渲染器（620×720，与真实窗口一致）。
+// newPrefsTester 起一个设置窗的无头渲染器（620×560，与真实窗口一致）。
+//
+// 设置窗现在是左栏分类 + 右栏内容，测试要先选好分类再断言。
 func newPrefsTester(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
+	a, tt := newPrefsTesterTab(t, prefsTabGeneral)
+	return a, tt
+}
+
+// newPrefsTesterTab 同上，但先切到指定分类（取左栏里那一项点一下）。
+func newPrefsTesterTab(t *testing.T, tab int) (*App, *ui.Tester) {
+	t.Helper()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.PrefsView, 620, 720)
+	tt := ui.NewTester(a.PrefsView, 620, 560)
 	tt.Frame()
+	if tab != prefsTabGeneral {
+		pickPrefsTab(t, tt, tab)
+	}
 	tt.Frame()
 	return a, tt
+}
+
+// pickPrefsTab 点左栏第 tab 个分类并渲染一帧。
+func pickPrefsTab(t *testing.T, tt *ui.Tester, tab int) {
+	t.Helper()
+	name := prefsTabNames[tab]
+	if err := tt.Click(name); err != nil {
+		t.Fatalf("点不到分类「%s」：%v", name, err)
+	}
+	tt.Frame()
+	tt.Frame()
 }
 
 // fieldValues 收集当前所有单行输入框里显示的文字。
@@ -86,9 +109,8 @@ func TestPrefsSegmentedKeepsChoice(t *testing.T) {
 		t.Fatal("选项卡的选中状态没跟着变")
 	}
 
-	// 同步方式在滚动区下面，先滚下去
-	tt.Scroll(300, 300, 0, 500)
-	tt.Frame()
+	// 同步方式在「同步」分类里
+	pickPrefsTab(t, tt, prefsTabSync)
 	if err := tt.Click("WebDAV"); err != nil {
 		t.Fatal(err)
 	}
@@ -100,9 +122,7 @@ func TestPrefsSegmentedKeepsChoice(t *testing.T) {
 
 // TestPrefsCheckboxToggles 复选框点一下要真的翻转（并且下一帧还在）。
 func TestPrefsCheckboxToggles(t *testing.T) {
-	a, tt := newPrefsTester(t)
-	tt.Scroll(300, 300, 0, 300)
-	tt.Frame()
+	a, tt := newPrefsTesterTab(t, prefsTabHistory)
 
 	name := "按应用过滤敏感内容（关掉则不拦）"
 	before := a.PrefsForm().ignoreSensitive
@@ -236,11 +256,10 @@ func TestPrefsUpdateSourceSwitches(t *testing.T) {
 	a := newTestApp(t)
 	a.Settings.ReleaseSource = update.SourceGitee
 	a.Settings.ReleaseRepo = "null_593_5354/clipnest"
-	// 窗口开高一点：更新源在滚动区最末尾（卡片化之后在 720 高之外），
-	// 这里验的是「点下拉能切源」，不是「滚到哪能看见」
-	tt := ui.NewTester(a.PrefsView, 620, 1800)
+	// 更新源在「关于」分类里
+	tt := ui.NewTester(a.PrefsView, 620, 560)
 	tt.Frame()
-	tt.Frame()
+	pickPrefsTab(t, tt, prefsTabAbout)
 
 	if err := tt.Click("Gitee"); err != nil {
 		t.Fatal(err)
@@ -493,9 +512,9 @@ func TestClearAllBacksUpFirst(t *testing.T) {
 func TestPrefsClearAllNeedsWord(t *testing.T) {
 	a := newTestApp(t)
 	record(t, a, "别手滑清掉的条目")
-	tt := ui.NewTester(a.PrefsView, 620, 720)
+	tt := ui.NewTester(a.PrefsView, 620, 560)
 	tt.Frame()
-	tt.Frame()
+	pickPrefsTab(t, tt, prefsTabHistory)
 
 	if err := tt.Click("清空全部历史…"); err != nil {
 		t.Fatal(err)
@@ -696,10 +715,10 @@ func TestRepushButtonLeavesNoStaleStatus(t *testing.T) {
 	}
 	t.Cleanup(func() { syncOnce = oldOnce })
 
-	tt := ui.NewTester(a.PrefsView, 620, 720)
+	// 窗口开高一点：重推按钮在同步页最下面，560 高会被滚动区裁掉
+	tt := ui.NewTester(a.PrefsView, 620, 900)
 	tt.Frame()
-	tt.Scroll(300, 300, 0, 1000)
-	tt.Frame()
+	pickPrefsTab(t, tt, prefsTabSync)
 	if err := tt.Click("重新推送全部历史…"); err != nil {
 		t.Fatal(err)
 	}
@@ -722,5 +741,37 @@ func TestRepushButtonLeavesNoStaleStatus(t *testing.T) {
 	}
 	if got := a.PrefsForm().status; got != "" {
 		t.Fatalf("跑完也不该留提示，实际 %q", got)
+	}
+}
+
+// TestPrefsTabsSwitch 左栏六个分类都点得到，且选中项跨帧保留（视图每帧重建，绑局部变量就会弹回去）。
+func TestPrefsTabsSwitch(t *testing.T) {
+	a, tt := newPrefsTester(t)
+	wantIn := []string{
+		"历史保留条数（0 = 不限）", // 通用
+		"清空全部历史…",        // 历史
+		"同步方式",           // 同步
+		"面板右栏给单条条目选组；同步按名字对齐", // 分组
+		"导出备份", // 备份
+		"检查更新", // 关于
+	}
+	for i, name := range prefsTabNames {
+		if i != 0 {
+			pickPrefsTab(t, tt, i)
+		}
+		if got := a.PrefsForm().tab; got != i {
+			t.Fatalf("点「%s」后 tab=%d，期望 %d", name, got, i)
+		}
+		if !hasText(tt, wantIn[i]) {
+			t.Fatalf("「%s」页没渲染出自己的内容（找不到「%s」）", name, wantIn[i])
+		}
+	}
+	// 切回通用页：内容跟着回来，且不再显示别的分页
+	pickPrefsTab(t, tt, prefsTabGeneral)
+	if !hasText(tt, "历史保留条数（0 = 不限）") {
+		t.Fatal("切回通用页后内容没回来")
+	}
+	if hasText(tt, "检查更新") {
+		t.Fatal("通用页不该还显示「关于」页的内容")
 	}
 }

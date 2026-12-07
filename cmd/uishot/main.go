@@ -31,6 +31,7 @@ func main() {
 	dark := flag.Bool("dark", true, "深色主题")
 	prefs := flag.Bool("prefs", false, "渲染设置窗而不是面板")
 	glass := flag.Bool("glass", false, "模拟毛玻璃材质（面板真实形态）")
+	tab := flag.Int("tab", 0, "设置窗左栏分类（0 通用 / 1 历史 / 2 同步 / 3 分组 / 4 备份 / 5 关于）")
 	src := flag.String("src", "", "设置窗里「更新源」的取值（github/gitee/custom，空=默认）")
 	flag.Parse()
 
@@ -58,6 +59,7 @@ func main() {
 	view := a.PanelView
 	if *prefs {
 		view = a.PrefsView
+		a.SetPrefsTab(*tab)
 	}
 	tester := ui.NewTester(view, *w, *h)
 	tester.SetDark(*dark)
