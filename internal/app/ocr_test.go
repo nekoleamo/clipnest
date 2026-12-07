@@ -37,6 +37,14 @@ func TestOCRPipeline(t *testing.T) {
 	if got := a.OCRTextOf(id); got != "截图里的文字" {
 		t.Fatalf("识别文字 %q", got)
 	}
+
+	// 搜图里的字要能命中这张图（整条链路：识别 → ocr_text → FTS/LIKE → 列表）
+	a.SetQuery("截图里")
+	rows := a.Rows()
+	if len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("按识别文字搜不到那张图：%+v", rows)
+	}
+	a.SetQuery("")
 }
 
 // TestOCRDisabledByDefault 开关默认关：没打开时排队函数直接返回，识别不跑。
