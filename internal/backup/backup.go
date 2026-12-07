@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 
+	clipdb "clipnest/internal/db"
 	"clipnest/internal/paths"
 )
 
@@ -317,11 +318,13 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 			}
 		}
 		if _, err := tx.Exec(`INSERT INTO items(content_hash, kind, content, file_types, width, height,
-				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at,
+				content_head, content_len)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.ContentHash, item.Kind, item.Content, item.FileTypes, item.Width, item.Height,
 			item.UseCount, boolToInt(item.Pinned), boolToInt(item.Favorite), item.Note, groupID,
-			boolToInt(item.Sensitive), item.CreatedAt, item.UpdatedAt); err != nil {
+			boolToInt(item.Sensitive), item.CreatedAt, item.UpdatedAt,
+			clipdb.HeadOf(item.Kind, item.Content), clipdb.RuneLen(item.Content)); err != nil {
 			return report, err
 		}
 		report.Inserted++

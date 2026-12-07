@@ -103,6 +103,16 @@ func TestExportImportRoundTripsItemsAndGroups(t *testing.T) {
 	if n, _ := db.Count(dst); n != 2 {
 		t.Fatalf("导入后条数：%d", n)
 	}
+	// 列表用的正文前缀与字数要在导入路径上也补上（否则面板里正文空、字数 0）
+	lite, err := db.QueryPreview(dst, "", db.Filter{}, db.Page{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range lite {
+		if p.Item.Content == "" || p.ContentLen == 0 {
+			t.Fatalf("导入后的条目没算正文前缀/字数：%+v", p)
+		}
+	}
 
 	// 再导入一次：全部跳过（幂等）
 	again, err := ImportBytes(dst, blob, "pw")

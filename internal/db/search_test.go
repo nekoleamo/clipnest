@@ -259,58 +259,53 @@ func planOf(t *testing.T, database *sqlDB, sqlText string, values ...any) []stri
 // searchSQL 拼出与 Query 一模一样的列表查询（含 limit/offset 占位）。
 func searchSQL(q string, filter Filter) (string, []any) {
 	where, values := whereClause(q, filter)
-	sqlText := "SELECT " + ItemColumns + " FROM items" + where +
+	sqlText := "SELECT " + ItemColumns + " FROM " + listFrom(q) + where +
 		" ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?"
 	values = append(values, 201, 0)
 	return sqlText, values
 }
 
-// TestListPlanHasNoTempBTree 不带搜索词时的列表查询（最常见的那一条）顺序应当直接由
-// items_order 索引给出，不能落回「先取整表、再给最后一个键排一遍」。
-// v1 的两列索引（pinned, updated_at）就是这么回事：EXPLAIN 里能看到
-// USE TEMP B-TREE FOR LAST TERM OF ORDER BY，v5 把 id 补进索引后这句就没了。
+// TestListPlanHasNoTempBTree 顺序要直接由 items_order 索引给出，不能落回「先取整表再排一遍」。
+//
+// 两处都验：①不带搜索词（最常见）——v1 的两列索引在这里就会报
+// USE TEMP B-TREE FOR LAST TERM OF ORDER BY，v5 把 id 补进索引后消失；
+// ②带 FTS 搜索词——不钉索引时 SQLite 会把命中集整段排序，钉住 items_order 后才是顺序扫。
 func TestListPlanHasNoTempBTree(t *testing.T) {
 	database := openTest(t)
 	seed(t, database, 40)
-	sqlText, values := searchSQL("", Filter{})
-	for _, detail := range planOf(t, database, sqlText, values...) {
-		if strings.Contains(detail, "TEMP B-TREE") {
-			t.Fatalf("列表查询计划里还有临时 B 树：%s", detail)
+	for _, q := range []string{"", "银河系"} {
+		sqlText, values := searchSQL(q, Filter{})
+		for _, detail := range planOf(t, database, sqlText, values...) {
+			if strings.Contains(detail, "TEMP B-TREE") {
+				t.Fatalf("查询 %q 的计划里还有临时 B 树：%s", q, detail)
+			}
 		}
 	}
 }
 
-// BenchmarkSearch 5000 条 5KB 级文本、常见词、一页 201 条——面板最坏的一档查询。
+// BenchmarkSearch 5000 条 7.5KB 文本、常见词、一页 201 条——面板最坏的一档查询。
+// 走面板真实路径 QueryPreview（正文读预存前缀，见迁移 v6）：整段读 content 要 27ms，
+// 只读 content_head 后 ≈5ms，其中 FTS 命中与排序占大头。
 func BenchmarkSearch(b *testing.B) {
 	database, err := OpenMemory()
 	if err != nil {
 		b.Fatal(err)
 	}
 	defer database.Close()
-	body := strings.Repeat("这是用来撑大正文的一段中文，模拟复制下来的长文本。", 100) // ≈2.5KB
+	body := strings.Repeat("这是用来撑大正文的一段中文，模拟复制下来的长文本。", 100) // ≈2.5K 字
 	for i := 0; i < 5000; i++ {
 		if _, err := Upsert(database, model.NewText(fmt.Sprintf("%s 第%d号 银河系", body, i))); err != nil {
 			b.Fatal(err)
 		}
 	}
-	sqlText, values := searchSQL("银河系", Filter{})
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		rows, err := database.Query(sqlText, values...)
+		got, err := QueryPreview(database, "银河系", Filter{}, Page{Limit: 201})
 		if err != nil {
 			b.Fatal(err)
 		}
-		n := 0
-		for rows.Next() {
-			if _, err := scanItem(rows); err != nil {
-				rows.Close()
-				b.Fatal(err)
-			}
-			n++
-		}
-		rows.Close()
-		if n != 201 {
-			b.Fatalf("取回 %d 条", n)
+		if len(got) != 201 {
+			b.Fatalf("取回 %d 条", len(got))
 		}
 	}
 }

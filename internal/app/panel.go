@@ -32,7 +32,7 @@ func (a *App) Refresh() {
 	a.mu.Unlock()
 
 	// 多取一条：取回来比 limit 多，说明还有下一页
-	items, err := db.Query(a.Store.DB, q, filter, db.Page{Limit: int64(limit) + 1})
+	items, err := db.QueryPreview(a.Store.DB, q, filter, db.Page{Limit: int64(limit) + 1})
 	if err != nil {
 		logf("QUERY ERROR %v", err)
 		a.SetStatus("❌ 读库失败：" + err.Error())
@@ -67,9 +67,9 @@ func (a *App) Refresh() {
 	}
 	rows := make([]Row, 0, len(items))
 	for _, item := range items {
-		row := a.rowOf(item)
-		if item.GroupID != nil {
-			row.GroupName = byID[*item.GroupID]
+		row := a.rowOfPreview(item)
+		if item.Item.GroupID != nil {
+			row.GroupName = byID[*item.Item.GroupID]
 		}
 		rows = append(rows, row)
 	}
@@ -202,6 +202,13 @@ func (a *App) SetQuery(q string) {
 	a.Refresh()
 }
 
+// rowOfPreview 把列表查询结果转成一行（正文只有开头一段，总字数单存）。
+func (a *App) rowOfPreview(p db.PreviewItem) Row {
+	row := a.rowOf(p.Item)
+	row.ContentLen = p.ContentLen
+	return row
+}
+
 func (a *App) rowOf(item model.Item) Row {
 	row := Row{
 		ID:        item.ID,
@@ -216,8 +223,9 @@ func (a *App) rowOf(item model.Item) Row {
 		Favorite:  item.Favorite,
 		Sensitive: item.Sensitive,
 		UseCount:  item.UseCount,
-		Content:   item.Content,
-		Note:      item.Note,
+		Content:    item.Content,
+		ContentLen: db.RuneLen(item.Content),
+		Note:       item.Note,
 		GroupID:   item.GroupID,
 	}
 	if item.Kind == model.KindImage {

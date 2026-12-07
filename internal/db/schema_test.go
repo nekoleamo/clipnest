@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -208,5 +209,45 @@ func TestRebuildRepairsFTS(t *testing.T) {
 	}
 	if n := count(); n != 1 {
 		t.Fatalf("重建后应为 1，得 %d", n)
+	}
+}
+
+// TestMigrateBackfillsContentHead 老库升级后，列表用的正文前缀与字数要补齐（v6）。
+// 不补的话老条目在面板里正文为空、总字数显示 0；重跑迁移要幂等（只补 content_len = 0 的）。
+func TestMigrateBackfillsContentHead(t *testing.T) {
+	database, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	if err := tune(database); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	// 造一条「v6 之前」的老数据：前缀与字数都是默认值
+	long := strings.Repeat("长", 800)
+	if _, err := database.Exec(`INSERT INTO items(content_hash, kind, content, created_at, updated_at, meta_at)
+		VALUES ('h1','text',?,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`, long); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("PRAGMA user_version = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatalf("重跑迁移失败：%v", err)
+	}
+	var head string
+	var n int64
+	if err := database.QueryRow("SELECT content_head, content_len FROM items WHERE content_hash = 'h1'").Scan(&head, &n); err != nil {
+		t.Fatal(err)
+	}
+	if got := []rune(head); len(got) != HeadRunes {
+		t.Fatalf("前缀 %d 字，期望 %d 字", len(got), HeadRunes)
+	}
+	if n != int64(len([]rune(long))) {
+		t.Fatalf("字数 %d，期望 %d", n, len([]rune(long)))
 	}
 }

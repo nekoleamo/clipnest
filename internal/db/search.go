@@ -39,7 +39,7 @@ func Query(db *sql.DB, q string, filter Filter, page Page) ([]model.Item, error)
 	where, values := whereClause(q, filter)
 	values = append(values, max0(page.Limit), max0(page.Offset))
 
-	sqlText := "SELECT " + ItemColumns + " FROM items" + where +
+	sqlText := "SELECT " + ItemColumns + " FROM " + listFrom(q) + where +
 		" ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?"
 	rows, err := db.Query(sqlText, values...)
 	if err != nil {
@@ -56,6 +56,24 @@ func Query(db *sql.DB, q string, filter Filter, page Page) ([]model.Item, error)
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// listFrom 返回列表查询的 FROM 子句：走 FTS 时钉死 items_order 索引。
+//
+// 不钉的话，SQLite 会把 FTS 命中集物化后整段排序（计划里 USE TEMP B-TREE FOR ORDER BY）：
+// 5000 条命中要 16.7ms，因为每个命中都要序还要读正文前缀。钉住索引后改成
+// 「按 (pinned, updated_at, id) 顺序扫 items，逐行查命中集（BLOOM FILTER）」，
+// 常见词整页 201 条 1.3ms，选择性查询（命中 1 条）0.48ms、零命中 0.44ms——都够快。
+func listFrom(q string) string {
+	if usesFTS(q) {
+		return "items INDEXED BY items_order"
+	}
+	return "items"
+}
+
+// usesFTS 判断这个查询词会走 FTS（否则走 LIKE 或不过滤）。
+func usesFTS(q string) bool {
+	return len([]rune(strings.TrimSpace(q))) >= FTSMinChars
 }
 
 // CountQuery 统计条数（分页用）；filter 语义同 Query。

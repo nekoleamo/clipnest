@@ -16,6 +16,27 @@ import (
 const ItemColumns = "id, content_hash, kind, content, file_types, width, height, " +
 	"use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at"
 
+// HeadRunes 是列表行保留的正文长度：预览最多显示 300 字，「查看全文」只要总字数。
+//
+// 面板一次取 201 行，把 5KB 级正文整段读回在 modernc 驱动下要 20ms+；只读这个提前算好的
+// 前缀就只剩查询本身的 4~5ms（见迁移 v6）。
+const HeadRunes = 300
+
+// HeadOf 返回列表用的正文开头；文件条目的正文是路径清单（摘要要数条目数），保留整份。
+func HeadOf(kind, content string) string {
+	if kind == "files" {
+		return content
+	}
+	runes := []rune(content)
+	if len(runes) <= HeadRunes {
+		return content
+	}
+	return string(runes[:HeadRunes])
+}
+
+// RuneLen 是正文的字符数（与界面上的「N 字」一致）。
+func RuneLen(content string) int64 { return int64(len([]rune(content))) }
+
 // UpsertResult 是入库结果。
 type UpsertResult struct {
 	ID       int64
@@ -36,14 +57,16 @@ func Upsert(db *sql.DB, item model.NewItem) (UpsertResult, error) {
 		inserted int64
 	)
 	err := db.QueryRow(`INSERT INTO items(content_hash, kind, content, file_types, width, height,
-			use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at)
-		VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, NULL, NULL, ?, ?, ?, ?)
+			use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at,
+			content_head, content_len)
+		VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, NULL, NULL, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(content_hash) DO UPDATE SET
 			use_count  = items.use_count + 1,
 			updated_at = excluded.updated_at
 		RETURNING id, (use_count = 1)`,
 		hash, string(item.Kind), item.Content, nullable(item.FileTypes), item.Width, item.Height,
-		boolInt(item.Sensitive), ts, ts, ts).Scan(&id, &inserted)
+		boolInt(item.Sensitive), ts, ts, ts,
+		HeadOf(string(item.Kind), item.Content), RuneLen(item.Content)).Scan(&id, &inserted)
 	if err != nil {
 		return UpsertResult{}, err
 	}
@@ -269,13 +292,14 @@ func RestoreRow(db *sql.DB, r RowData) error {
 	defer tx.Rollback()
 	now := model.Now()
 	if _, err := tx.Exec(`INSERT INTO items(content_hash, kind, content, file_types, width, height,
-			use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at,
+			content_head, content_len)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(content_hash) DO UPDATE SET
 			updated_at = excluded.updated_at, meta_at = excluded.meta_at`,
 		r.ContentHash, r.Kind, r.Content, r.FileTypes, r.Width, r.Height, r.UseCount,
 		boolInt(r.Pinned), boolInt(r.Favorite), r.Note, r.GroupID, boolInt(r.Sensitive),
-		r.CreatedAt, now, now); err != nil {
+		r.CreatedAt, now, now, HeadOf(r.Kind, r.Content), RuneLen(r.Content)); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM tombstones WHERE content_hash = ?", r.ContentHash); err != nil {
@@ -289,6 +313,75 @@ func Count(db *sql.DB) (int64, error) {
 	var n int64
 	err := db.QueryRow("SELECT count(*) FROM items").Scan(&n)
 	return n, err
+}
+
+// PreviewItem 是面板列表用的轻量条目：Item.Content 只是正文开头一段（content_head），
+// ContentLen 是完整字符数。**不要把它的 Item 拿去同步/导出**——要全文就用 Get 按 id 取。
+type PreviewItem struct {
+	Item       model.Item
+	ContentLen int64
+}
+
+// PreviewColumns 与 ItemColumns 同序，但 content 换成预存的前缀，末尾追加 content_len。
+const PreviewColumns = "id, content_hash, kind, content_head, file_types, width, height, " +
+	"use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, content_len"
+
+// QueryPreview 与 Query 同语义，但正文只取前 HeadRunes 字（见迁移 v6）。
+func QueryPreview(db *sql.DB, q string, filter Filter, page Page) ([]PreviewItem, error) {
+	where, values := whereClause(q, filter)
+	values = append(values, max0(page.Limit), max0(page.Offset))
+	sqlText := "SELECT " + PreviewColumns + " FROM " + listFrom(q) + where +
+		" ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?"
+	rows, err := db.Query(sqlText, values...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]PreviewItem, 0, 32)
+	for rows.Next() {
+		var (
+			item       model.Item
+			contentLen int64
+		)
+		if err := scanPreview(rows, &item, &contentLen); err != nil {
+			return nil, err
+		}
+		out = append(out, PreviewItem{Item: item, ContentLen: contentLen})
+	}
+	return out, rows.Err()
+}
+
+// scanPreview 与 scanItem 同序，只是正文来自 content_head，末尾多一列 content_len。
+func scanPreview(row rowScanner, out *model.Item, contentLen *int64) error {
+	var (
+		kind                        string
+		fileTypes, note             sql.NullString
+		width, height               sql.NullInt64
+		groupID                     sql.NullInt64
+		pinned, favorite, sensitive int64
+	)
+	item := out
+	if err := row.Scan(&item.ID, &item.ContentHash, &kind, &item.Content, &fileTypes,
+		&width, &height, &item.UseCount, &pinned, &favorite, &note, &groupID,
+		&sensitive, &item.CreatedAt, &item.UpdatedAt, contentLen); err != nil {
+		return err
+	}
+	parsed, ok := model.ParseKind(kind)
+	if !ok {
+		return fmt.Errorf("未知的 kind: %s", kind)
+	}
+	item.Kind = parsed
+	item.FileTypes = fileTypes.String
+	item.Width, item.Height = width.Int64, height.Int64
+	item.Pinned, item.Favorite = pinned != 0, favorite != 0
+	item.Sensitive = sensitive != 0
+	item.Note = note.String
+	if groupID.Valid {
+		gid := groupID.Int64
+		item.GroupID = &gid
+	}
+	return nil
 }
 
 // rowScanner 是 *sql.Row 与 *sql.Rows 的公共部分。

@@ -39,6 +39,8 @@ type Row struct {
 	Sensitive  bool
 	UseCount   int64
 	Content    string
+	// ContentLen 是全文的字符数（列表里的 Content 只是开头一段，见 db.QueryPreview）
+	ContentLen int64
 	Note       string
 	GroupID    *int64
 	GroupName  string

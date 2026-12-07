@@ -26,6 +26,7 @@ var migrations = []func(*sql.Tx) error{
 	migrateV3,
 	sqlMigration(v4),
 	sqlMigration(v5),
+	migrateV6,
 }
 
 // sqlMigration 把一段 SQL 变成一个迁移步骤。
@@ -154,6 +155,35 @@ const v5 = `
 DROP INDEX IF EXISTS items_order;
 CREATE INDEX IF NOT EXISTS items_order ON items(pinned DESC, updated_at DESC, id DESC);
 `
+
+// v6：给列表查询预存正文前缀与字数，面板就不再整段读 content。
+//
+// 5000 条 × 7.5KB 的库上，一页 201 行把 content 整段读回要 20ms+（modernc 读 overflow 页）；
+// 实测 substr(content,1,400) 依然要 21.6ms（SQLite 还是得把整段值取出来），只有新增列存好前缀才真省下。
+// 这是**本机派生数据**：不参与同步包（对端按自己的 content 重算即可），也不算元数据，不碰 meta_at。
+func migrateV6(tx *sql.Tx) error {
+	for _, col := range []struct{ name, decl string }{
+		{"content_head", "TEXT NOT NULL DEFAULT ''"},
+		{"content_len", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		has, err := hasColumn(tx, "items", col.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := tx.Exec("ALTER TABLE items ADD COLUMN " + col.name + " " + col.decl); err != nil {
+				return err
+			}
+		}
+	}
+	// 老库回填：只补还没算过的（content_len = 0），重跑幂等。
+	// 文件条目保留整份路径清单（摘要要数条目数），其余只留前 300 字（schema 层写死，与 db.HeadRunes 一致）。
+	_, err := tx.Exec(`UPDATE items SET
+		content_head = CASE WHEN kind = 'files' THEN content ELSE substr(content, 1, 300) END,
+		content_len  = length(content)
+		WHERE content_len = 0`)
+	return err
+}
 
 // hasColumn 查表里有没有这一列。
 func hasColumn(tx *sql.Tx, table, column string) (bool, error) {

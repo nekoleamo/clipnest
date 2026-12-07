@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"clipnest/internal/db"
 	"clipnest/internal/model"
 )
 
@@ -223,12 +224,14 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.Exec(`INSERT INTO items(content_hash, kind, content, file_types, width, height,
-				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at,
+				content_head, content_len)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			remote.ContentHash, remote.Kind, remote.Content, remote.FileTypes, remote.Width,
 			remote.Height, remote.UseCount, boolInt(remote.Pinned), boolInt(remote.Favorite),
 			remote.Note, groupID, boolInt(remote.Sensitive), remote.CreatedAt, remote.UpdatedAt,
-			freshAt(remote.UpdatedAt, remote.MetaAt)); err != nil {
+			freshAt(remote.UpdatedAt, remote.MetaAt),
+			db.HeadOf(remote.Kind, remote.Content), db.RuneLen(remote.Content)); err != nil {
 			return mergedSkipped, err
 		}
 		return mergedInserted, nil
@@ -253,11 +256,12 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	}
 	if _, err := tx.Exec(`UPDATE items SET kind = ?, content = ?, file_types = ?, width = ?, height = ?,
 			use_count = ?, pinned = ?, favorite = ?, note = ?, group_id = ?, sensitive = ?,
-			updated_at = ?, meta_at = ?
+			updated_at = ?, meta_at = ?, content_head = ?, content_len = ?
 		WHERE id = ?`,
 		remote.Kind, remote.Content, remote.FileTypes, remote.Width, remote.Height, uses,
 		boolInt(remote.Pinned), boolInt(remote.Favorite), remote.Note, groupID,
-		boolInt(remote.Sensitive), remote.UpdatedAt, freshAt(remote.UpdatedAt, remote.MetaAt), localID); err != nil {
+		boolInt(remote.Sensitive), remote.UpdatedAt, freshAt(remote.UpdatedAt, remote.MetaAt),
+		db.HeadOf(remote.Kind, remote.Content), db.RuneLen(remote.Content), localID); err != nil {
 		return mergedSkipped, err
 	}
 	return mergedUpdated, nil

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"clipnest/internal/db"
 	"clipnest/internal/model"
 )
 
@@ -153,6 +154,12 @@ func (a *App) DetailView(c *ui.Context) {
 	a.mu.Lock()
 	row := a.imageRow
 	a.mu.Unlock()
+	if row.Kind != model.KindImage {
+		// 列表行里只带正文开头一段（见 db.QueryPreview），详情窗要看全文，按 id 取全量
+		if item, ok, err := db.Get(a.Store.DB, row.ID); err == nil && ok {
+			row.Content = item.Content
+		}
+	}
 
 	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.HideImage() })
 	// ←→ 在同一条「历史」里换相邻条目（图片看下一张、长文本看下一条）
@@ -202,7 +209,10 @@ func fmtDetailHint(row Row) string {
 	if row.Kind == model.KindImage {
 		return fmtSize(row) + " · ←→ 换图 · 点任意处或 Esc 关闭"
 	}
-	n := len([]rune(row.Content))
+	n := row.ContentLen
+	if n == 0 {
+		n = int64(len([]rune(row.Content)))
+	}
 	return fmt.Sprintf("%s · %d 字 · ←→ 换条 · Esc 关闭", TagOf(row.Kind), n)
 }
 

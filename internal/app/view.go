@@ -596,9 +596,9 @@ func (a *App) previewView(c *ui.Context, l panelLayout) {
 				a.summaryText(c, content, a.Query(), th.Text, th).FontSize(fsFootnote).Wrap().
 					MaxHeight(previewContentBudget(a.previewH))
 			}
-			if len([]rune(row.Content)) > 220 {
+			if row.ContentLen > 220 {
 				shot := row
-				if ui.Button(c, "查看全文（"+itoa64(int64(len([]rune(row.Content))))+" 字）").Clicked() {
+				if ui.Button(c, "查看全文（"+itoa64(row.ContentLen)+" 字）").Clicked() {
 					a.later(func() { a.ShowDetail(shot) })
 				}
 			}

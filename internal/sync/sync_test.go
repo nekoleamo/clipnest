@@ -128,6 +128,14 @@ func TestTwoDevicesExchangeItems(t *testing.T) {
 	if len(items) != 1 || items[0].Content != "来自 A 的一条" || !items[0].Pinned {
 		t.Fatalf("B 上的条目：%+v", items)
 	}
+	// 对端插入也要算好列表用的正文前缀与字数（v6），否则 B 上面板正文空、字数 0
+	lite, err := db.QueryPreview(b, "", db.Filter{}, db.Page{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lite) != 1 || lite[0].Item.Content != "来自 A 的一条" || lite[0].ContentLen == 0 {
+		t.Fatalf("B 上的预览行：%+v", lite)
+	}
 	_ = pa
 }
 
