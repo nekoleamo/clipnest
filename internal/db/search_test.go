@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,4 +234,83 @@ func TestThousandRowsTiming(t *testing.T) {
 		t.Fatalf("空查询：%v", err)
 	}
 	t.Logf("空查询 %s", time.Since(start))
+}
+
+// planOf 返回一条查询的 EXPLAIN QUERY PLAN 明细。
+func planOf(t *testing.T, database *sqlDB, sqlText string, values ...any) []string {
+	t.Helper()
+	rows, err := database.Query("EXPLAIN QUERY PLAN "+sqlText, values...)
+	if err != nil {
+		t.Fatalf("EXPLAIN 失败：%v", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, detail)
+	}
+	return out
+}
+
+// searchSQL 拼出与 Query 一模一样的列表查询（含 limit/offset 占位）。
+func searchSQL(q string, filter Filter) (string, []any) {
+	where, values := whereClause(q, filter)
+	sqlText := "SELECT " + ItemColumns + " FROM items" + where +
+		" ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?"
+	values = append(values, 201, 0)
+	return sqlText, values
+}
+
+// TestListPlanHasNoTempBTree 不带搜索词时的列表查询（最常见的那一条）顺序应当直接由
+// items_order 索引给出，不能落回「先取整表、再给最后一个键排一遍」。
+// v1 的两列索引（pinned, updated_at）就是这么回事：EXPLAIN 里能看到
+// USE TEMP B-TREE FOR LAST TERM OF ORDER BY，v5 把 id 补进索引后这句就没了。
+func TestListPlanHasNoTempBTree(t *testing.T) {
+	database := openTest(t)
+	seed(t, database, 40)
+	sqlText, values := searchSQL("", Filter{})
+	for _, detail := range planOf(t, database, sqlText, values...) {
+		if strings.Contains(detail, "TEMP B-TREE") {
+			t.Fatalf("列表查询计划里还有临时 B 树：%s", detail)
+		}
+	}
+}
+
+// BenchmarkSearch 5000 条 5KB 级文本、常见词、一页 201 条——面板最坏的一档查询。
+func BenchmarkSearch(b *testing.B) {
+	database, err := OpenMemory()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer database.Close()
+	body := strings.Repeat("这是用来撑大正文的一段中文，模拟复制下来的长文本。", 100) // ≈2.5KB
+	for i := 0; i < 5000; i++ {
+		if _, err := Upsert(database, model.NewText(fmt.Sprintf("%s 第%d号 银河系", body, i))); err != nil {
+			b.Fatal(err)
+		}
+	}
+	sqlText, values := searchSQL("银河系", Filter{})
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rows, err := database.Query(sqlText, values...)
+		if err != nil {
+			b.Fatal(err)
+		}
+		n := 0
+		for rows.Next() {
+			if _, err := scanItem(rows); err != nil {
+				rows.Close()
+				b.Fatal(err)
+			}
+			n++
+		}
+		rows.Close()
+		if n != 201 {
+			b.Fatalf("取回 %d 条", n)
+		}
+	}
 }

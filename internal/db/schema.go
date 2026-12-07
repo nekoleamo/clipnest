@@ -25,6 +25,7 @@ var migrations = []func(*sql.Tx) error{
 	sqlMigration(v2),
 	migrateV3,
 	sqlMigration(v4),
+	sqlMigration(v5),
 }
 
 // sqlMigration 把一段 SQL 变成一个迁移步骤。
@@ -142,6 +143,16 @@ CREATE TABLE IF NOT EXISTS synced_blobs (
   hash       TEXT PRIMARY KEY,
   synced_at  TEXT NOT NULL
 );
+`
+
+// v5：列表排序索引补上 id，否则 ORDER BY 的最后一个键（id DESC）只能靠临时 B 树。
+//
+// 列表固定按 pinned DESC, updated_at DESC, id DESC 排（契约 8，同毫秒时靠 id 定序）。
+// v1 里的 items_order 只有前两列，EXPLAIN QUERY PLAN 会报
+// USE TEMP B-TREE FOR LAST TERM OF ORDER BY：过滤结果先整表物化再排，LIMIT 提前不了。
+const v5 = `
+DROP INDEX IF EXISTS items_order;
+CREATE INDEX IF NOT EXISTS items_order ON items(pinned DESC, updated_at DESC, id DESC);
 `
 
 // hasColumn 查表里有没有这一列。

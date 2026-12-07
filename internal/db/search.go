@@ -74,7 +74,12 @@ func whereClause(q string, filter Filter) (string, []any) {
 
 	if needle != "" {
 		if len([]rune(needle)) >= FTSMinChars {
-			// 整串当短语查，避免用户输入的 - * ( 被当成 FTS 语法
+			// 整串当短语查，避免用户输入的 - * ( 被当成 FTS 语法。
+			//
+			// 这里用 IN 而不是 EXISTS：EXPLAIN 看着更漂亮（不打临时 B 树），但实测差得离谱——
+			// EXISTS 是「按排序索引逐行反查 FTS」，命中少时要扫完整张表：5000 条库上
+			// 一个只命中 1 条的词 224ms、零命中 103ms（IN 分别 82µs / 47µs）。
+			// 常见词下 IN 也只要 5.4ms（命中 5000 条、一页 201 条），故保留 IN。
 			parts = append(parts, "id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)")
 			values = append(values, ftsPhrase(needle))
 		} else {
