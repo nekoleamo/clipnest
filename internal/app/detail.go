@@ -22,7 +22,8 @@ func (a *App) ShowDetail(row Row) {
 			a.SetStatus("⚠️ 原图文件缺失")
 			return
 		}
-		if bitmapFor(row.OriginPath) == nil {
+		// 这里只查文件在不在：解码要看窗口尺寸，得等 Screen 拿到（下面、窗口建好之后）
+		if !fileExists(row.OriginPath) {
 			a.SetStatus("⚠️ 原图读不出来")
 			return
 		}
@@ -44,6 +45,14 @@ func (a *App) ShowDetail(row Row) {
 	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
 	maxW := float32(d.WorkArea.Width) * 0.85
 	maxH := float32(d.WorkArea.Height) * 0.85
+	// 记下解码边长：大图窗最多就铺这么大，位图按它解码（DetailView 用它）
+	side := maxW
+	if maxH > side {
+		side = maxH
+	}
+	a.mu.Lock()
+	a.detailSide = side
+	a.mu.Unlock()
 	if !isImage {
 		// 文本：给一个读得舒服的固定尺寸（比面板宽一点、高一点），别铺满整屏
 		w := maxW * 0.62
@@ -178,7 +187,7 @@ func (a *App) DetailView(c *ui.Context) {
 			return
 		}
 		if row.OriginPath != "" {
-			if b := bitmapFor(row.OriginPath); b != nil {
+			if b := previewBitmap(row.OriginPath, a.detailBitmapSide()); b != nil {
 				boxW := float32(c.Root().Bounds().W) - 20
 				boxH := float32(c.Root().Bounds().H) - 44
 				// 大图窗里也允许放大（小图看着才有意义）
@@ -194,6 +203,20 @@ func (a *App) DetailView(c *ui.Context) {
 	// 本窗口也排了延后动作（点任意处关窗）：必须在自己的帧末跑掉。
 	// a.runPending 只在面板视图里跑的话，只开着预览窗时点了没反应。
 	a.runPending()
+}
+
+// detailBitmapSide 是大图窗的解码边长（较长边）：取 ShowDetail 记下的窗口尺寸。
+//
+// 大图窗最大只铺到工作区 85%，按这个尺寸解码够清楚，也不必常驻一张 4K 原图。
+// 注意别在这里调 Screen：它会等主线程，测试进程没有事件循环会直接卡死。
+func (a *App) detailBitmapSide() float32 {
+	a.mu.Lock()
+	side := a.detailSide
+	a.mu.Unlock()
+	if side <= 0 {
+		return 2048 // 还没开过窗（理论上不会走到）：给个安全值
+	}
+	return side
 }
 
 // fmtSize 是「宽 × 高」文案。

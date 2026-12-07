@@ -71,3 +71,44 @@ func TestBitmapCacheEvictsOldest(t *testing.T) {
 		t.Fatalf("重新读入后仍应是 %d 条，实际 %d", bitmapCacheLimit, got)
 	}
 }
+
+// TestPreviewBitmapDecodesAtDisplaySize 预览池按显示尺寸解码：4K 原图不该整张进内存。
+func TestPreviewBitmapDecodesAtDisplaySize(t *testing.T) {
+	previewMu.Lock()
+	previewMap = map[string]*ui.Bitmap{}
+	previewOrder = nil
+	previewMu.Unlock()
+	t.Cleanup(func() {
+		previewMu.Lock()
+		previewMap = map[string]*ui.Bitmap{}
+		previewOrder = nil
+		previewMu.Unlock()
+	})
+
+	path := filepath.Join(t.TempDir(), "big.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	b := previewBitmap(path, 300) // 显示 300pt → 2 倍像素，取整到 64 档
+	if b == nil {
+		t.Fatal("解不出位图")
+	}
+	w, h := b.Size()
+	if w > 640 || h > 640 {
+		t.Fatalf("没有按显示尺寸解码：%dx%d", w, h)
+	}
+	if got := previewCacheLen(); got != 1 {
+		t.Fatalf("预览池 %d 条", got)
+	}
+	// 同一档位再要一次应当命中缓存（不重复解码）
+	if again := previewBitmap(path, 300); again != b {
+		t.Fatal("同一档位应当复用缓存")
+	}
+}

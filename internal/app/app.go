@@ -81,6 +81,7 @@ type App struct {
 	tray        *mygo.Tray
 	imageWin    *mygo.Window // 「点预览图放大看」的独立窗口
 	imageRow    Row          // 大图窗正在显示的那条
+	detailSide  float32      // 大图窗的解码边长（ShowDetail 按屏幕工作区算好后记下）
 	ready       bool         // 窗口都建好了：之前调 Invalidate 会等主线程而死锁
 	topSeq      int          // 「置顶 1.2 秒」的序号，只认最后一次
 	panelHidden atomic.Bool  // 面板是否被别的窗口完全盖住（面板视图每帧从 c.WindowHidden() 更新）

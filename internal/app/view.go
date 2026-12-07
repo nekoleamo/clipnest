@@ -69,6 +69,82 @@ func bitmapCacheLen() int {
 	return len(bitmapMap)
 }
 
+// 右栏预览/大图窗用的另一套缓存：按**显示尺寸**解码（4K 原图整张解码 ≈44MB，
+// 128 张就是几个 G），所以单独成池、池子也小得多。
+//
+// 为什么分池：预览池按窗口尺寸分档，拖动窗口会换档；把它们塞进缩略图那个 128 张的池子里，
+// 每换一档就把缩略图全挤出去，列表跟着反复重解码。
+const (
+	previewCacheLimit = 8  // 一屏最多看得到几张预览，8 张够翻十来屏
+	previewSideStep   = 64 // 档位粒度：窗口拖动时不至于每一像素都重解码
+	previewScale      = 2  // Retina：显示尺寸（pt）要按 2 倍像素解码，不然发虚
+)
+
+var (
+	previewMu    sync.Mutex
+	previewMap   = map[string]*ui.Bitmap{}
+	previewOrder []string
+)
+
+// previewBitmap 按显示边长解码并缓存一张位图；读不到就是 nil。
+//
+// maxSidePoints 是显示尺寸的较长边（pt）。实际按 2 倍像素、向上取整到 64 的倍数再去重，
+// 同一张图在不同窗口宽度下最多只会多解一两次。
+func previewBitmap(path string, maxSidePoints float32) *ui.Bitmap {
+	side := bucketPreviewSide(maxSidePoints)
+	key := fmt.Sprintf("%s@%d", path, side)
+
+	previewMu.Lock()
+	if b, ok := previewMap[key]; ok {
+		previewMu.Unlock()
+		return b
+	}
+	previewMu.Unlock()
+
+	// 缩略图池里有就直接用（小图本来就不需要缩放）
+	if b := bitmapFor(path); b != nil {
+		if w, h := b.Size(); w <= side && h <= side {
+			return b
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	b, err := ui.DecodeBitmapScaled(data, side)
+	if err != nil {
+		return nil
+	}
+	previewMu.Lock()
+	if _, ok := previewMap[key]; !ok {
+		for len(previewMap) >= previewCacheLimit && len(previewOrder) > 0 {
+			oldest := previewOrder[0]
+			previewOrder = previewOrder[1:]
+			delete(previewMap, oldest)
+		}
+		previewMap[key] = b
+		previewOrder = append(previewOrder, key)
+	}
+	previewMu.Unlock()
+	return b
+}
+
+// bucketPreviewSide 把显示边长换成解码档位（2 倍像素、64 的倍数）。
+func bucketPreviewSide(points float32) int {
+	px := int(points)*previewScale + previewScale
+	if px < previewSideStep {
+		return previewSideStep
+	}
+	return (px + previewSideStep - 1) / previewSideStep * previewSideStep
+}
+
+// previewCacheLen 是预览池条数（测试用）。
+func previewCacheLen() int {
+	previewMu.Lock()
+	defer previewMu.Unlock()
+	return len(previewMap)
+}
+
 // panelView 是面板的视图函数。
 func (a *App) panelView(c *ui.Context) {
 	// 面板是否被别的窗口完全盖住：TogglePanel 靠它区分「在前面（该收起）」与
@@ -708,13 +784,17 @@ func (a *App) previewImage(c *ui.Context, row Row, l panelLayout, th *ui.Theme) 
 		ui.Text(c, "⚠️ 原图文件缺失").FontSize(fsCaption).TextColor(th.Warning)
 		return
 	}
-	b := bitmapFor(row.OriginPath)
+	box := previewContentBudget(a.previewH)
+	maxW := l.previewW - 24
+	side := maxW
+	if box-18 > side {
+		side = box - 18
+	}
+	b := previewBitmap(row.OriginPath, side)
 	if b == nil {
 		ui.Text(c, "⚠️ 原图读不出来（文件可能已被清理）").FontSize(fsCaption).TextColor(th.Warning)
 		return
 	}
-	box := previewContentBudget(a.previewH)
-	maxW := l.previewW - 24
 	// 小图按栏宽放大（最多 2.4 倍），大图等比缩到框内
 	w, h := fitSizeUp(row.Width, row.Height, maxW, box-18, 2.4)
 
