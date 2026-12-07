@@ -198,13 +198,15 @@ func New(p paths.Paths) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{
+	app := &App{
 		Paths:    p,
 		Store:    st,
 		Settings: settings.Load(p),
 		Guard:    clip.NewGuard(),
 		rows:     nil,
-	}, nil
+	}
+	startOCRWorker() // 图片识别的后台串行队列（没开开关时空转）
+	return app, nil
 }
 
 // logf 是应用日志（写文件 + stderr）。

@@ -53,6 +53,8 @@ func (a *App) Capture() {
 	var labels []string
 	for _, s := range stored {
 		labels = append(labels, s.Label())
+		// 新图片（或命中已有图片）都排一次识别：ocr_text 为空时后台才有活干
+		a.enqueueOCR(s.Result.ID)
 	}
 	logf("CAPTURE flavors=%s excerpt=%q %s", snap.Flavors, snap.Excerpt, strings.Join(labels, " "))
 	a.pruneIfDue()

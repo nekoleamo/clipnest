@@ -95,6 +95,8 @@ docs/            路线图、执行计划、验证记录
 
 32. **列表行是两行式（第一行摘要、第二行 `⌘N/类型/#分组/时间/×N` + 状态图标）**：行高由内容撑，`rowMarkLineH` 只锁第二行。两件事跟着变：①测内部就得从渲染里量行高（相邻两行文字的 Y 差），别再拿写死的 28 算滚动位置；②状态标记是内联 SVG，`tester.Find()` 只找文本、找不到图标——要测「哪条该带哪个标记」就把判定抽成纯函数（`rowMarks`），别在视图里散着写 if。图标与 10pt 小字同高靠 `Height(rowMarkLineH).AlignItems(Center)`，别单独调图标基线。
 
+33. **purego 调 ObjC（OCR 走 Vision）三个必踩坑**：①`NSAutoreleasePool` 在 purego 调用栈里 drain 会偶发 SIGSEGV，改成每个对象显式 `alloc/init` + `release`；②selector 写错不报错——`init` 与 `initWithData:options:` 混了会让对象「建得出来但没数据」，`performRequests` 返回 0 且不给原因；③某个 `sel_registerName` 漏绑（值为 0）时 `objc_msgSend` 直接打到地址 0 崩进程。另外 Vision 不调 `setRecognitionLanguages:` 就按英文认，中文全变乱码（`internal/ocr`、`cmd/ocrprobe`）。
+
 ## 每轮收尾
 
 - `go test ./...` 全绿、`go vet ./...` 无新告警

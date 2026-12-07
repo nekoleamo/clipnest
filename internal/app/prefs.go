@@ -42,8 +42,10 @@ type prefsForm struct {
 
 	// 过滤与导出
 	ignoreSensitive bool
-	sensitiveApps   string
-	exportDir       string
+	// ocrImages 是「识别图片里的文字」开关（默认关；Windows 上隐藏）
+	ocrImages     bool
+	sensitiveApps string
+	exportDir     string
 
 	// 同步
 	syncOn      bool
@@ -85,6 +87,7 @@ func (a *App) loadPrefsFormLocked() {
 		f.pruneDays = a.form.pruneDays // 天内清理的数不存盘，但本轮不重置
 	}
 	f.ignoreSensitive = s.IgnoreSensitiveApps
+	f.ocrImages = s.OCRImages
 	f.sensitiveApps = joinLines(s.SensitiveApps)
 	f.exportDir = s.ExportDir
 
@@ -147,6 +150,7 @@ func (a *App) SavePrefs() {
 	}
 	next.SensitiveApps = splitLines(f.sensitiveApps)
 	next.IgnoreSensitiveApps = f.ignoreSensitive
+	next.OCRImages = f.ocrImages
 	next.ExportDir = f.exportDir
 	next = settings.Normalize(next)
 	if err := settings.Save(next, a.Paths); err != nil {
@@ -353,6 +357,12 @@ func (a *App) prefsView(c *ui.Context) {
 
 							label(c, "导出目录（留空 = ~/Downloads）", th)
 							ui.TextInput(c, &f.exportDir)
+
+							// 识别开关只在本机有能力时出现（Windows 目前是空实现）
+							if a.OCRAvailable() {
+								ui.Checkbox(c, &f.ocrImages, "识别图片里的文字（本机识别、可搜索；结果不参与同步）")
+								label(c, "识别在后台串行跑，单张几十到几百毫秒；超过 4MB 的图跳过", th)
+							}
 
 						})
 					case prefsTabSync:

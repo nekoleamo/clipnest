@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -444,5 +445,29 @@ func TestSnippetSyncPropagates(t *testing.T) {
 	}
 	if list, _ := db.ListSnippets(b, ""); len(list) != 0 {
 		t.Fatalf("已删的片段被旧数据复活了：%+v", list)
+	}
+}
+
+// TestOCRTextNotInSyncPackage 识别文字是本机派生数据：同步包 JSON 里不能出现它。
+func TestOCRTextNotInSyncPackage(t *testing.T) {
+	database := openDB(t)
+	res, err := db.Upsert(database, model.NewImage("abc.png", 800, 600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetOCRText(database, res.ID, "这段识别文字只留在本机"); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := ExportChanges(database, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := Package{Version: FormatVersion, DeviceID: "A", ExportedAt: model.Now(), Changes: changes}
+	plain, err := MarshalPackage(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "只留在本机") {
+		t.Fatalf("识别文字混进了同步包：%s", plain)
 	}
 }

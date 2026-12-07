@@ -460,6 +460,23 @@ func nextMetaAt(db *sql.DB, id int64) string {
 	return now
 }
 
+// OCRText 读某条识别出来的文字（没有识别过就是空串）。
+//
+// ocr_text 是本机派生数据：不进同步包、不碰 updated_at/meta_at（不该影响排序，也不该触发重推）。
+func OCRText(db *sql.DB, id int64) string {
+	var text string
+	if err := db.QueryRow("SELECT ifnull(ocr_text, '') FROM items WHERE id = ?", id).Scan(&text); err != nil {
+		return ""
+	}
+	return text
+}
+
+// SetOCRText 写识别结果；只动 ocr_text，其余列保持不变（FTS 触发器会把索引一起更新）。
+func SetOCRText(db *sql.DB, id int64, text string) error {
+	_, err := db.Exec("UPDATE items SET ocr_text = ? WHERE id = ?", text, id)
+	return err
+}
+
 // BlobSynced 报告这张图片的原图是否已经推到过远端。
 func BlobSynced(db *sql.DB, hash string) (bool, error) {
 	var one int

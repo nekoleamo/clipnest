@@ -967,6 +967,17 @@ func (a *App) previewImage(c *ui.Context, row Row, l panelLayout, th *ui.Theme) 
 				FontSize(fsTiny).TextColor(th.TextMuted)
 		}
 	})
+	// 识别出来的文字：能搜到，也允许单独复制（ocr_text 是本机派生数据，不同步）
+	if text := a.OCRTextOf(row.ID); text != "" {
+		ui.Row(c).FillWidth().Height(rowMarkLineH).Gap(sp1).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "识别文字").FontSize(fsTiny).TextColor(th.TextMuted)
+			if ui.Button(c, "复制").Clicked() {
+				id := row.ID
+				a.later(func() { a.CopyOCRText(id) })
+			}
+		})
+		ui.Text(c, excerpt(text, 120)).FontSize(fsTiny).TextColor(th.TextMuted).Wrap()
+	}
 }
 
 // previewGroup 是「分组」一行：标签固定宽度，下拉占满剩余。

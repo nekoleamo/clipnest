@@ -52,6 +52,9 @@ type Settings struct {
 	ReleaseSource string `json:"release_source"`
 	// ReleaseAPIBase 只在 ReleaseSource=custom 时生效，填 API 根（例如自建反代）。
 	ReleaseAPIBase string `json:"release_api_base"`
+	// OCRImages 打开图片文字识别（macOS Vision）。默认关：它要读图、耗 CPU，
+	// 而且识别结果是**本机派生数据**——不进同步包，各设备自己认。
+	OCRImages bool `json:"ocr_images"`
 	// HideAccessibilityHint 关掉面板顶部那条「没有辅助功能授权」提示（用户自己知道就行）。
 	// 授权状态真变了会自动恢复正常显示（见 tray 里的菜单项）。
 	HideAccessibilityHint bool `json:"hide_accessibility_hint"`

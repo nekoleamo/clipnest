@@ -106,8 +106,8 @@ func whereClause(q string, filter Filter) (string, []any) {
 			values = append(values, ftsPhrase(needle))
 		} else {
 			like := "%" + likeEscape(needle) + "%"
-			parts = append(parts, `(content LIKE ? ESCAPE '\' OR ifnull(note, '') LIKE ? ESCAPE '\')`)
-			values = append(values, like, like)
+			parts = append(parts, `(content LIKE ? ESCAPE '\' OR ifnull(note, '') LIKE ? ESCAPE '\' OR ifnull(ocr_text, '') LIKE ? ESCAPE '\')`)
+			values = append(values, like, like, like)
 		}
 	}
 	if len(filter.Kinds) > 0 {

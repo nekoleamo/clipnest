@@ -199,6 +199,10 @@ func (a *App) DetailView(c *ui.Context) {
 		}
 		hint := fmtSize(row)
 		ui.Text(c, hint+" · 点任意处或 Esc 关闭").FontSize(fsCaption).TextColor(th.TextMuted)
+		// 识别出来的文字也放这儿看一眼（预览里只能看开头，这里能多看两行）
+		if text := a.OCRTextOf(row.ID); text != "" {
+			ui.Text(c, excerpt(text, 160)).FontSize(fsTiny).TextColor(th.TextMuted).Wrap()
+		}
 	})
 	// 本窗口也排了延后动作（点任意处关窗）：必须在自己的帧末跑掉。
 	// a.runPending 只在面板视图里跑的话，只开着预览窗时点了没反应。

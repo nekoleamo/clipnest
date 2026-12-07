@@ -449,40 +449,60 @@ func TestPruneOlderThanAndClearAll(t *testing.T) {
 	}
 }
 
-// TestBulkDeleteTx 批量删除走单事务：500 条要快到「逐条事务」的量级之外。
-// 逐条调 Remove 是每条一个事务，实测 500 条约 71ms；单事务同量约 17ms。
+// TestBulkDeleteTx 批量删除走单事务：同一批数据，单事务要明显快于逐条事务。
+//
+// 别断言绝对毫秒数（机器一忙就翻倍，跑全量测试时最容易误报）：这里比的是**两种写法的比值**，
+// 逐条事务每条都要 Begin/Commit，实测慢 3~4 倍。
 func TestBulkDeleteTx(t *testing.T) {
-	s := newStore(t)
-	ids := make([]int64, 0, 500)
-	for i := 0; i < 500; i++ {
-		stored, err := s.Record(Captured{Text: "批量删除样本 " + strconv.Itoa(i)})
-		if err != nil {
-			t.Fatalf("入库失败：%v", err)
+	const n = 200
+	fill := func(t *testing.T) (*Store, []int64) {
+		t.Helper()
+		s := newStore(t)
+		ids := make([]int64, 0, n)
+		for i := 0; i < n; i++ {
+			stored, err := s.Record(Captured{Text: "批量删除样本 " + strconv.Itoa(i)})
+			if err != nil {
+				t.Fatalf("入库失败：%v", err)
+			}
+			ids = append(ids, stored[0].Result.ID)
 		}
-		ids = append(ids, stored[0].Result.ID)
+		return s, ids
 	}
 
+	bulkStore, bulkIDs := fill(t)
 	start := time.Now()
-	deleted, err := s.RemoveMany(ids)
-	elapsed := time.Since(start)
+	deleted, err := bulkStore.RemoveMany(bulkIDs)
+	bulk := time.Since(start)
 	if err != nil {
 		t.Fatalf("批量删除失败：%v", err)
 	}
-	if deleted != len(ids) {
-		t.Fatalf("应当删 %d 条，实际 %d", len(ids), deleted)
+	if deleted != len(bulkIDs) {
+		t.Fatalf("应当删 %d 条，实际 %d", len(bulkIDs), deleted)
 	}
-	if n, _ := s.Count(); n != 0 {
-		t.Fatalf("删完还剩 %d 条", n)
+	if left, _ := bulkStore.Count(); left != 0 {
+		t.Fatalf("删完还剩 %d 条", left)
 	}
 	// 墓碑要一起写上，否则删除传不到对端（契约：删除靠墓碑传播）
 	var tombs int
-	if err := s.DB.QueryRow("SELECT count(*) FROM tombstones").Scan(&tombs); err != nil {
+	if err := bulkStore.DB.QueryRow("SELECT count(*) FROM tombstones").Scan(&tombs); err != nil {
 		t.Fatal(err)
 	}
-	if tombs != len(ids) {
-		t.Fatalf("墓碑 %d 条，应当 %d 条", tombs, len(ids))
+	if tombs != len(bulkIDs) {
+		t.Fatalf("墓碑 %d 条，应当 %d 条", tombs, len(bulkIDs))
 	}
-	if elapsed > 30*time.Millisecond {
-		t.Fatalf("删 500 条用了 %v，超过 30ms（说明又退回逐条事务了）", elapsed)
+
+	// 对照：逐条 Remove（每条一个事务）
+	rowStore, rowIDs := fill(t)
+	start = time.Now()
+	for _, id := range rowIDs {
+		if _, err := rowStore.Remove(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	perRow := time.Since(start)
+
+	t.Logf("批量 %v / 逐条 %v（%.1f×）", bulk, perRow, float64(perRow)/float64(bulk))
+	if bulk > perRow {
+		t.Fatalf("单事务（%v）居然不比逐条（%v）快，说明批量路径又退回逐条事务了", bulk, perRow)
 	}
 }

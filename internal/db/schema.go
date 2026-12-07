@@ -28,6 +28,7 @@ var migrations = []func(*sql.Tx) error{
 	sqlMigration(v5),
 	migrateV6,
 	sqlMigration(v7),
+	migrateV8,
 }
 
 // sqlMigration 把一段 SQL 变成一个迁移步骤。
@@ -203,6 +204,54 @@ CREATE TABLE IF NOT EXISTS snippets (
 );
 CREATE INDEX IF NOT EXISTS snippets_meta ON snippets(meta_at);
 `
+
+// v8：图片文字识别（OCR）。ocr_text 是本机派生数据，**不进同步包**（各设备自己识别）。
+//
+// FTS 是外部内容表（content='items'），加一列等于重建表：先删触发器与表，再按三列重建并回灌。
+// 老库没有 ocr_text，重建前先加列（SQLite 没有 ADD COLUMN IF NOT EXISTS）。
+func migrateV8(tx *sql.Tx) error {
+	if has, err := hasColumn(tx, "items", "ocr_text"); err != nil {
+		return err
+	} else if !has {
+		if _, err := tx.Exec(`ALTER TABLE items ADD COLUMN ocr_text TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range []string{
+		`DROP TRIGGER IF EXISTS items_fts_ai`,
+		`DROP TRIGGER IF EXISTS items_fts_ad`,
+		`DROP TRIGGER IF EXISTS items_fts_au`,
+		`DROP TABLE IF EXISTS items_fts`,
+		`CREATE VIRTUAL TABLE items_fts USING fts5(
+			content,
+			note,
+			ocr_text,
+			content='items',
+			content_rowid='id',
+			tokenize='trigram'
+		)`,
+		`CREATE TRIGGER items_fts_ai AFTER INSERT ON items BEGIN
+			INSERT INTO items_fts(rowid, content, note, ocr_text)
+				VALUES (new.id, new.content, new.note, new.ocr_text);
+		END`,
+		`CREATE TRIGGER items_fts_ad AFTER DELETE ON items BEGIN
+			INSERT INTO items_fts(items_fts, rowid, content, note, ocr_text)
+				VALUES ('delete', old.id, old.content, old.note, old.ocr_text);
+		END`,
+		`CREATE TRIGGER items_fts_au AFTER UPDATE ON items BEGIN
+			INSERT INTO items_fts(items_fts, rowid, content, note, ocr_text)
+				VALUES ('delete', old.id, old.content, old.note, old.ocr_text);
+			INSERT INTO items_fts(rowid, content, note, ocr_text)
+				VALUES (new.id, new.content, new.note, new.ocr_text);
+		END`,
+		`INSERT INTO items_fts(items_fts) VALUES ('rebuild')`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // hasColumn 查表里有没有这一列。
 func hasColumn(tx *sql.Tx, table, column string) (bool, error) {
