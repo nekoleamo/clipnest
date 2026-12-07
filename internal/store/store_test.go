@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -445,5 +446,43 @@ func TestPruneOlderThanAndClearAll(t *testing.T) {
 	}
 	if n, _ := s.Count(); n != 0 {
 		t.Fatalf("清空后还剩 %d 条", n)
+	}
+}
+
+// TestBulkDeleteTx 批量删除走单事务：500 条要快到「逐条事务」的量级之外。
+// 逐条调 Remove 是每条一个事务，实测 500 条约 71ms；单事务同量约 17ms。
+func TestBulkDeleteTx(t *testing.T) {
+	s := newStore(t)
+	ids := make([]int64, 0, 500)
+	for i := 0; i < 500; i++ {
+		stored, err := s.Record(Captured{Text: "批量删除样本 " + strconv.Itoa(i)})
+		if err != nil {
+			t.Fatalf("入库失败：%v", err)
+		}
+		ids = append(ids, stored[0].Result.ID)
+	}
+
+	start := time.Now()
+	deleted, err := s.RemoveMany(ids)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("批量删除失败：%v", err)
+	}
+	if deleted != len(ids) {
+		t.Fatalf("应当删 %d 条，实际 %d", len(ids), deleted)
+	}
+	if n, _ := s.Count(); n != 0 {
+		t.Fatalf("删完还剩 %d 条", n)
+	}
+	// 墓碑要一起写上，否则删除传不到对端（契约：删除靠墓碑传播）
+	var tombs int
+	if err := s.DB.QueryRow("SELECT count(*) FROM tombstones").Scan(&tombs); err != nil {
+		t.Fatal(err)
+	}
+	if tombs != len(ids) {
+		t.Fatalf("墓碑 %d 条，应当 %d 条", tombs, len(ids))
+	}
+	if elapsed > 30*time.Millisecond {
+		t.Fatalf("删 500 条用了 %v，超过 30ms（说明又退回逐条事务了）", elapsed)
 	}
 }

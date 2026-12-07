@@ -230,20 +230,36 @@ func (s *Store) RemoveKeepingFiles(ids []int64) ([]db.RowData, []string, error) 
 		if !ok {
 			continue
 		}
+		snaps = append(snaps, snap)
 		if snap.Kind == string(model.KindImage) {
 			hash := strings.TrimSuffix(snap.Content, ".png")
 			files = append(files, s.Paths.ImageOrigin(hash), s.Paths.ImageThumbnail(hash))
 		}
-		// 与 Remove 不同：这里不删图片文件
-		deleted, err := db.Delete(s.DB, id)
-		if err != nil {
-			return snaps, files, err
-		}
-		if deleted {
-			snaps = append(snaps, snap)
+	}
+	if len(snaps) == 0 {
+		return nil, nil, nil
+	}
+
+	// 与 Remove 不同：这里不删图片文件；删库走单事务
+	victims := make([]int64, 0, len(snaps))
+	for _, snap := range snaps {
+		victims = append(victims, snap.ID)
+	}
+	done, err := db.DeleteMany(s.DB, victims)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept := make(map[int64]bool, len(done))
+	for _, id := range done {
+		kept[id] = true
+	}
+	out := snaps[:0]
+	for _, snap := range snaps {
+		if kept[snap.ID] {
+			out = append(out, snap)
 		}
 	}
-	return snaps, files, nil
+	return out, files, nil
 }
 
 // DeleteImageFiles 真正回收一批图片文件（撤销窗口过后调用）。
@@ -256,18 +272,60 @@ func (s *Store) DeleteImageFiles(paths []string) {
 }
 
 // RemoveMany 批量删除（图片资源连带回收），返回真正删掉的条数。
+//
+// 删库走单事务（db.DeleteMany）；图片文件在提交后统一回收，不在事务里。
 func (s *Store) RemoveMany(ids []int64) (int, error) {
-	deleted := 0
-	for _, id := range ids {
-		ok, err := s.Remove(id)
-		if err != nil {
-			return deleted, err
-		}
-		if ok {
-			deleted++
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	images, err := s.imageContentsOf(ids)
+	if err != nil {
+		return 0, err
+	}
+	done, err := db.DeleteMany(s.DB, ids)
+	if err != nil {
+		return len(done), err
+	}
+	for _, id := range done {
+		if content, ok := images[id]; ok {
+			s.deleteImageFiles(content)
 		}
 	}
-	return deleted, nil
+	return len(done), nil
+}
+
+// imageContentsOf 取一批 id 里图片条目的 content（文件名 = 哈希.png），删完后好回收文件。
+func (s *Store) imageContentsOf(ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		end := min(start+chunk, len(ids))
+		part := ids[start:end]
+		args := make([]any, 0, len(part))
+		marks := make([]string, 0, len(part))
+		for _, id := range part {
+			args = append(args, id)
+			marks = append(marks, "?")
+		}
+		rows, err := s.DB.Query("SELECT id, content FROM items WHERE kind = 'image' AND id IN ("+strings.Join(marks, ",")+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			var content string
+			if err := rows.Scan(&id, &content); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = content
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // PruneOlderThan 删掉 updated_at 早于 cutoff（RFC3339）的条目；收藏与置顶受保护（契约 9）。
@@ -292,16 +350,7 @@ func (s *Store) PruneOlderThan(cutoff string) (int, error) {
 		return 0, err
 	}
 
-	deleted := 0
-	for _, id := range victims {
-		ok, err := s.Remove(id)
-		if err != nil {
-			return deleted, err
-		}
-		if ok {
-			deleted++
-		}
-	}
+	deleted, err := s.RemoveMany(victims)
 	if deleted > 0 {
 		_, _ = s.CollectGarbage()
 	}
@@ -330,15 +379,9 @@ func (s *Store) ClearAll() (int, error) {
 		return 0, err
 	}
 
-	deleted := 0
-	for _, id := range ids {
-		ok, err := s.Remove(id)
-		if err != nil {
-			return deleted, err
-		}
-		if ok {
-			deleted++
-		}
+	deleted, err := s.RemoveMany(ids)
+	if err != nil {
+		return deleted, err
 	}
 	_, _ = s.CollectGarbage()
 	return deleted, nil
@@ -442,17 +485,8 @@ func (s *Store) Prune(maxItems int64) (int, error) {
 		return 0, err
 	}
 
-	deleted := 0
-	for _, id := range victims {
-		ok, err := s.Remove(id)
-		if err != nil {
-			return deleted, err
-		}
-		if ok {
-			deleted++
-		}
-	}
-	return deleted, nil
+	deleted, err := s.RemoveMany(victims)
+	return deleted, err
 }
 
 // Count 是库里现有条目数，供启动日志与面板显示。

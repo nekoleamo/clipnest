@@ -96,6 +96,9 @@ type App struct {
 	limit   int   // 列表当前取到第几页（每次 +PageSize）
 	hasMore bool  // 库里还有没有下一页（Refresh 多取一条判断）
 	total   int64 // 当前查询条件的总条数（顶栏「共 N 条」，不是已加载数）
+	// viewSig 是上一轮 Refresh 的视图指纹（查询词 + 筛选 + 分组 + 页长）。
+	// 指纹没变 = 同一视图里数据动了，选中按 ID 锚定；变了 = 换了视图，按下标归位。
+	viewSig string
 	// ListScroll 是列表的滚动位置（视图里 TrackScroll 绑定它）
 	ListScroll ui.ScrollState
 	listViewH  float32 // 列表可视区高度（每帧量），供滚动计算
@@ -118,6 +121,9 @@ type App struct {
 	// noteDraft/noteFor 是备注编辑器的草稿与它属于哪一条
 	noteDraft string
 	noteFor   int64
+	// noteTimer/noteQueued 是「边打字边落盘」的防抖：300ms 没新键入才真写库
+	noteTimer  *time.Timer
+	noteQueued notePending
 	// paused 为 true 时不再采集（托盘里手动暂停；只在内存里，重启恢复）
 	paused bool
 	// status 是面板底栏那句提示；syncMsg 是同步写给底栏的（有就优先显示）
@@ -247,6 +253,7 @@ var quitting atomic.Bool
 // 表现就是：点退出后界面没了、托盘还在、点什么都没反应。
 func (a *App) Quit() {
 	a.MarkQuitting()
+	a.FlushNote() // 退出前把没落盘的备注写完
 	a.mu.Lock()
 	wins := []*mygo.Window{a.panel, a.prefs, a.imageWin}
 	tray := a.tray

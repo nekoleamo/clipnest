@@ -623,7 +623,8 @@ func (a *App) previewView(c *ui.Context, l panelLayout) {
 		if ui.TextArea(c, note).Grow(1).MinHeight(72).FontSize(fsCaption).
 			Placeholder("写点什么，比如这条以后怎么找…").Changed() {
 			text := *note
-			a.later(func() { a.SaveNote(row.ID, text) })
+			id := row.ID
+			a.later(func() { a.NoteChanged(id, text) })
 		}
 
 		// 动作：和键盘快捷键对应，省得去记

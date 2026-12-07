@@ -16,9 +16,14 @@ import (
 )
 
 // Refresh 重新查一遍列表（动作后调用），并把选中位置夹回范围内。
+//
+// 同一视图里重查（采集到新条目、置顶/收藏/改备注后）按 **ID** 锚定选中行：
+// 新条目插在最前面时下标会整体后移，只夹下标的话选中行会「漂」到别的条目上。
 func (a *App) Refresh() {
 	a.mu.Lock()
 	q := a.query
+	kind := a.kindFilter
+	group := a.groupFilter
 	filter := a.currentFilterLocked()
 	limit := a.limit
 	if limit < PageSize {
@@ -70,16 +75,44 @@ func (a *App) Refresh() {
 	}
 
 	a.mu.Lock()
-	a.rows = rows
+	a.viewRefreshLocked(q, kind, group, limit, rows, groups, hasMore, total)
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+// viewRefreshLocked 把新查到的列表落进状态，并按视图指纹决定选中行怎么归位（调用方持锁）。
+func (a *App) viewRefreshLocked(q string, kind int, group string, limit int, rows []Row, groups []db.Group, hasMore bool, total int64) {
 	a.groups = groups
 	a.limit = limit
 	a.hasMore = hasMore
 	a.total = total
-	if a.sel >= len(rows) {
-		a.sel = max(0, len(rows)-1)
+	sig := fmt.Sprintf("%s\x00%d\x00%s\x00%d", q, kind, group, limit)
+	sameView := sig == a.viewSig
+	a.viewSig = sig
+	keepID := int64(0)
+	if sameView && a.sel >= 0 && a.sel < len(a.rows) {
+		keepID = a.rows[a.sel].ID
 	}
-	a.mu.Unlock()
-	a.invalidate()
+	a.rows = rows
+	a.sel = selAfterRefresh(a.sel, keepID, rows)
+}
+
+// selAfterRefresh 算刷新后的选中下标：能按 ID 找到就跟随那一行，否则夹回范围内。
+func selAfterRefresh(sel int, keepID int64, rows []Row) int {
+	if keepID != 0 {
+		for i := range rows {
+			if rows[i].ID == keepID {
+				return i
+			}
+		}
+	}
+	if sel < 0 {
+		return 0
+	}
+	if sel >= len(rows) {
+		return max(0, len(rows)-1)
+	}
+	return sel
 }
 
 // 分组筛选里代表「未分组」的哨兵值（分组名不可能含 \x00）。
@@ -442,11 +475,20 @@ func (a *App) LoadMore() bool {
 // NoteValue 返回备注编辑器的绑定值：选中条目变了就把草稿重置成库里那条的备注。
 func (a *App) NoteValue(id int64, note string) *string {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.noteFor != id {
-		a.noteFor = id
-		a.noteDraft = note
+	same := a.noteFor == id
+	a.mu.Unlock()
+	if !same {
+		// 换了条目：上一条还没落盘的备注先写掉，不然接下来那一次 NoteChanged 会把它顶掉
+		a.FlushNote()
+		a.mu.Lock()
+		if a.noteFor != id {
+			a.noteFor = id
+			a.noteDraft = note
+		}
+		a.mu.Unlock()
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return &a.noteDraft
 }
 
@@ -470,6 +512,53 @@ func (a *App) SaveNote(id int64, text string) {
 	}
 	a.mu.Unlock()
 	a.invalidate()
+}
+
+// noteDebounce 是备注落盘的防抖窗口：每敲一个字就写一次库是白开销（还要多一次 nextMetaAt 查询）。
+const noteDebounce = 300 * time.Millisecond
+
+// notePending 是攒着还没写库的那一次备注修改（id+文本，与当前选中行无关）。
+type notePending struct {
+	on   bool
+	id   int64
+	text string
+}
+
+// NoteChanged 备注框改了一个字：先改内存里的行（界面立即跟手），300ms 后再写库。
+func (a *App) NoteChanged(id int64, text string) {
+	if runes := []rune(text); len(runes) > noteMaxRunes {
+		text = string(runes[:noteMaxRunes])
+	}
+	a.mu.Lock()
+	for i := range a.rows {
+		if a.rows[i].ID == id {
+			a.rows[i].Note = text
+			break
+		}
+	}
+	a.noteQueued = notePending{on: true, id: id, text: text}
+	if a.noteTimer != nil {
+		a.noteTimer.Stop()
+	}
+	a.noteTimer = time.AfterFunc(noteDebounce, a.FlushNote)
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+// FlushNote 立刻把攒着的备注写库（防抖到期、切条目、收起面板、退出前都要调一次，否则最后一次输入会丢）。
+func (a *App) FlushNote() {
+	a.mu.Lock()
+	pending := a.noteQueued
+	a.noteQueued = notePending{}
+	if a.noteTimer != nil {
+		a.noteTimer.Stop()
+		a.noteTimer = nil
+	}
+	a.mu.Unlock()
+	if !pending.on {
+		return
+	}
+	a.SaveNote(pending.id, pending.text)
 }
 
 // MoveToGroup 把条目放进分组（gid 为 nil 表示移出分组）。
@@ -873,6 +962,7 @@ func (a *App) dropTopAfter(w *mygo.Window) {
 // 面板只是 Hide 不是销毁，所以搜索词、选中行、筛选、滚动位置、备注草稿这些
 // 都会跨「收起→再唤出」留着；不清的话再次呼出看到的就是上次退出时的样子。
 func (a *App) ResetPanelState() {
+	a.FlushNote() // 没落盘的备注先写掉，再清草稿
 	a.mu.Lock()
 	a.query = ""
 	a.sel = 0
@@ -940,6 +1030,7 @@ func (a *App) Dismiss() {
 	if w == nil {
 		return
 	}
+	a.FlushNote() // 收起前把备注写完，下次唤出才看得到
 	logf("DISMISS")
 	w.Hide()
 	a.mu.Lock()

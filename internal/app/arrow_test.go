@@ -70,6 +70,12 @@ func TestArrowKeysAfterClickingPreview(t *testing.T) {
 
 	// 先渲染两帧，让 card 的 bounds 有值
 	tester.Frame()
+	// 选中落回最上面那条：Refresh 现在按 ID 锚定选中行，连续采集后选中会停在最早那条上，
+	// 那样下面测「方向键往下」就没有余量了（本条测的是焦点与按键接线，不是选中锚定）
+	if err := tester.Click("条目 F"); err != nil {
+		t.Fatalf("点不到最上面那条：%v", err)
+	}
+	tester.Frame()
 	// 点右栏卡片的空白处（不是输入框）
 	card := a.previewCardRect()
 	if card.W <= 0 {
