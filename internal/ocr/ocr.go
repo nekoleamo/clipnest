@@ -29,6 +29,17 @@ const (
 // ErrUnsupported 表示这个平台没有实现（Windows 留空实现，设置项也隐藏）。
 var ErrUnsupported = errors.New("这个平台暂不支持图片文字识别")
 
+// checkPixels 是像素闸门：尺寸必须为正，且像素数不超过 MaxPixels。
+func checkPixels(w, h int) error {
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("图片尺寸不合法（%d×%d）", w, h)
+	}
+	if int64(w)*int64(h) > MaxPixels {
+		return fmt.Errorf("图片太大（%d×%d，超过 %d 万像素），跳过识别", w, h, MaxPixels/10000)
+	}
+	return nil
+}
+
 // Text 识别一张图片里的文字（PNG/JPEG 字节都行）。
 //
 // 返回的文本按 Vision 给出的顺序用换行拼接；没有文字时返回空串与 nil。
@@ -46,11 +57,8 @@ func Text(data []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("不是能识别的图片：%w", err)
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return "", fmt.Errorf("图片尺寸不合法（%d×%d）", cfg.Width, cfg.Height)
-	}
-	if int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
-		return "", fmt.Errorf("图片太大（%d×%d，超过 %d 万像素），跳过识别", cfg.Width, cfg.Height, MaxPixels/10000)
+	if err := checkPixels(cfg.Width, cfg.Height); err != nil {
+		return "", err
 	}
 	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
 		return "", fmt.Errorf("图片解不开（可能被截断）：%w", err)

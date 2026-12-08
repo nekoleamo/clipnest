@@ -45,9 +45,78 @@ for p in ('site/index.html', 'site/en/index.html'):
 css = open('site/style.css', encoding='utf-8').read()
 if not re.search(r'\.hero h1 \{[^}]*font-size: var\(--text-hero\)', css, re.S):
     fail.append("site/style.css: .hero h1 应当用 var(--text-hero)（按语言换档）")
-en_blocks = re.findall(r'html\[lang="en"\]\s*\{([^}]*)\}', css)
-if not any('--text-hero:' in b for b in en_blocks):
-    fail.append('site/style.css: 缺 html[lang="en"] { --text-hero: … } 分支（英文页不能套中文那一档）')
+# 英文档必须真的给了 px 值（只看「有没有 --text-hero:」太弱：写成 var(--text-hero) 自指也能过）
+def rule_bodies(text, selector):
+    """按大括号配平取出某个选择器后面每一处规则体（正则取不到嵌套，也分不清是根还是 en）。"""
+    out, i = [], 0
+    while True:
+        i = text.find(selector, i)
+        if i == -1:
+            return out
+        j = text.find('{', i)
+        if j == -1:
+            return out
+        depth = 0
+        for k in range(j, len(text)):
+            if text[k] == '{':
+                depth += 1
+            elif text[k] == '}':
+                depth -= 1
+                if depth == 0:
+                    out.append(text[j + 1:k])
+                    i = k + 1
+                    break
+        else:
+            return out
+
+# 根级（媒体查询之外）也要有英文档：手机上的档位单独检查下面那条
+def strip_media(text):
+    out, cursor = [], 0
+    while True:
+        i = text.find('@media', cursor)
+        if i == -1:
+            out.append(text[cursor:])
+            return ''.join(out)
+        out.append(text[cursor:i])
+        k = text.find('{', i)
+        depth = 0
+        while k < len(text):
+            if text[k] == '{':
+                depth += 1
+            elif text[k] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        cursor = k + 1
+
+root_css = strip_media(css)
+if not any(re.search(r'--text-hero:\s*\d+px', b) for b in rule_bodies(root_css, 'html[lang="en"] {')):
+    fail.append('site/style.css: 媒体查询之外缺 html[lang="en"] { --text-hero: <数值>px }（英文页会套中文那一档）')
+
+# 窄屏也要有英文档，否则手机上英文标题会用中文尺寸
+def block_after(text, marker):
+    i = text.find(marker)
+    if i == -1:
+        return None
+    j = text.index('{', i)
+    depth = 0
+    for k in range(j, len(text)):
+        if text[k] == '{':
+            depth += 1
+        elif text[k] == '}':
+            depth -= 1
+            if depth == 0:
+                return text[j + 1:k]
+    return None
+
+for mq in ('@media (max-width: 880px)', '@media (max-width: 480px)'):
+    block = block_after(css, mq)
+    if block is None:
+        fail.append(f'site/style.css: 缺 {mq} 断点')
+        continue
+    if not any(re.search(r'--text-hero:\s*\d+px', b) for b in rule_bodies(block, 'html[lang="en"] {')):
+        fail.append(f'site/style.css: {mq} 里缺 html[lang="en"] 的 --text-hero 值')
 
 if fail:
     print("❌ 官网结构检查没通过：")

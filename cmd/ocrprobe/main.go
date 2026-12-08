@@ -54,7 +54,8 @@ func batch(dir string) {
 	)
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			fmt.Printf("⚠️ 跳过 %s：%v\n", path, err)
+			return nil // 单个子目录出错别把整轮验收打断
 		}
 		if d.IsDir() {
 			return nil
@@ -88,17 +89,18 @@ func batch(dir string) {
 		start := time.Now()
 		text, err := ocr.Text(data)
 		elapsed := time.Since(start)
+		if err != nil {
+			// 失败不消耗 warmup 名额：真正含 Vision 初始化的那张要单独标出来
+			fmt.Printf("❌ %s %s：%v\n", filepath.Base(path), elapsed.Round(time.Millisecond), err)
+			failed++
+			continue
+		}
 		timed++
-		if timed > 1 { // 第一张是 warmup（含 Vision 初始化），不计入平均与最慢
+		if timed > 1 { // 第一张成功的是 warmup（含 Vision 初始化），不计入平均与最慢
 			total += elapsed
 			if elapsed > slowest {
 				slowest = elapsed
 			}
-		}
-		if err != nil {
-			fmt.Printf("❌ %s %s：%v\n", filepath.Base(path), elapsed.Round(time.Millisecond), err)
-			failed++
-			continue
 		}
 		label := filepath.Base(path)
 		if timed == 1 {
@@ -114,7 +116,7 @@ func batch(dir string) {
 	fmt.Printf("\n共 %d 张（失败 %d，另跳过 %d 个非 png/jpg）：热态平均 %s，最慢 %s\n",
 		len(files), failed, skipped, avg.Round(time.Millisecond), slowest.Round(time.Millisecond))
 	if timed <= 1 {
-		fmt.Println("（只有一张图：它含 Vision 初始化，不作判据；至少跑 3 张）")
+		fmt.Printf("（只成功识别了 %d 张：第一张含 Vision 初始化，不作判据；至少跑 3 张）\n", timed)
 	}
 	if failed > 0 {
 		os.Exit(1)

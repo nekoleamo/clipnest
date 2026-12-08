@@ -50,9 +50,28 @@ func (t *LocalTransport) List() ([]string, error) {
 	return out, nil
 }
 
+// resolve 把远端文件名落到本地路径，并拒绝一切会跳出同步根目录的名字。
+//
+// 防御纵深：BlobPath 已经只放合法哈希，但包名、清理逻辑等还有别的入口，
+// 这里再收一道，`../`、绝对路径、反斜杠一律不认。
+func (t *LocalTransport) resolve(name string) (string, error) {
+	if name == "" || strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
+		return "", fmt.Errorf("非法的同步文件名：%q", name)
+	}
+	full := filepath.Join(t.root, name)
+	if !strings.HasPrefix(full, filepath.Clean(t.root)+string(filepath.Separator)) {
+		return "", fmt.Errorf("同步文件名跳出了目录：%q", name)
+	}
+	return full, nil
+}
+
 // Get 读一个文件。
 func (t *LocalTransport) Get(name string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(t.root, name))
+	full, err := t.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(full)
 	if err != nil {
 		return nil, fmt.Errorf("读 %s 失败：%w", name, err)
 	}
@@ -61,7 +80,10 @@ func (t *LocalTransport) Get(name string) ([]byte, error) {
 
 // Put 原子写一个文件。
 func (t *LocalTransport) Put(name string, data []byte) error {
-	target := filepath.Join(t.root, name)
+	target, err := t.resolve(name)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("建目录失败：%w", err)
 	}
@@ -74,7 +96,11 @@ func (t *LocalTransport) Put(name string, data []byte) error {
 
 // Remove 删一个文件；不存在不算错。
 func (t *LocalTransport) Remove(name string) error {
-	err := os.Remove(filepath.Join(t.root, name))
+	full, err := t.resolve(name)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(full)
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -220,8 +246,19 @@ func extractHrefs(xml string) []string {
 	return out
 }
 
+// checkName 拒绝会改变远端路径的名字（`../`、绝对路径、反斜杠）。
+func checkName(name string) error {
+	if name == "" || strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
+		return fmt.Errorf("非法的同步文件名：%q", name)
+	}
+	return nil
+}
+
 // Get 读远端一个文件。
 func (t *WebDavTransport) Get(name string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
 	resp, err := t.do("GET", t.base+"/"+name, nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET %s 失败：%w", name, err)
@@ -255,6 +292,9 @@ func remoteName(href string) string {
 
 // Put 上传一个文件（父目录不存在时先建：飞牛等 NAS 会回 403 而不是 409）。
 func (t *WebDavTransport) Put(name string, data []byte) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
 	target := t.base + "/" + name
 	resp, err := t.do("PUT", target, data)
 	if err != nil {

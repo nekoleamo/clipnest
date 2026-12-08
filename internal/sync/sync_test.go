@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,9 @@ import (
 	"clipnest/internal/model"
 	"clipnest/internal/paths"
 )
+
+// testImageHash 是合法的图片哈希：合并在入口会校验 content，随便写个 "abc.png" 会被拒。
+const testImageHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
 // sqlDB 是 *sql.DB 的别名。
 type sqlDB = sql.DB
@@ -323,8 +327,11 @@ func TestBlobPathShards(t *testing.T) {
 	if got := BlobPath("abc123"); got != "blobs/ab/abc123.png" {
 		t.Fatalf("blob 路径：%s", got)
 	}
-	if got := BlobPath("a"); got != "blobs/a/a.png" {
-		t.Fatalf("短 hash：%s", got)
+	// 不合法的 hash 一律返回空串（调用方跳过）：拼路径前就挡掉，别等落盘才发现
+	for _, bad := range []string{"a", "../../etc/passwd", "", "ABCDEF", "zzzzzz"} {
+		if got := BlobPath(bad); got != "" {
+			t.Fatalf("不合法 hash %q 不该有 blob 路径：%s", bad, got)
+		}
 	}
 }
 
@@ -451,7 +458,7 @@ func TestSnippetSyncPropagates(t *testing.T) {
 // TestOCRTextNotInSyncPackage 识别文字是本机派生数据：同步包 JSON 里不能出现它。
 func TestOCRTextNotInSyncPackage(t *testing.T) {
 	database := openDB(t)
-	res, err := db.Upsert(database, model.NewImage("abc.png", 800, 600))
+	res, err := db.Upsert(database, model.NewImage(testImageHash+".png", 800, 600))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +485,7 @@ func TestOCRTextStaysLocalAcrossDevices(t *testing.T) {
 	remote := filepath.Join(t.TempDir(), "remote")
 	a, b := openDB(t), openDB(t)
 
-	res, err := db.Upsert(a, model.NewImage("shot.png", 800, 600))
+	res, err := db.Upsert(a, model.NewImage(testImageHash+".png", 800, 600))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,13 +526,64 @@ func TestOCRTextStaysLocalAcrossDevices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplyChanges(a, changes); err != nil {
+	report, err := ApplyChanges(a, changes)
+	if err != nil {
 		t.Fatal(err)
+	}
+	// 报告要看：这次合并必须真的 UPDATE 了 A 那一行，否则下面「没被冲掉」是因为根本没合并（空断言）
+	if report.Updated != 1 {
+		t.Fatalf("反向合并应当更新 1 条（才算真跑到 UPDATE 分支）：%+v", report)
 	}
 	if got := db.OCRText(a, res.ID); got != "这张截图里的字只留本机" {
 		t.Fatalf("反向合并把 A 的识别文字冲掉了：%q", got)
 	}
 	if got := db.OCRText(b, items[0].ID); got != "B 自己认出来的" {
 		t.Fatalf("B 的识别文字被 A 的包改动了：%q", got)
+	}
+}
+
+// TestPathTraversalIsBlocked 外来数据（同步/备份）里的 `../` 不能把路径带出同步目录或数据根目录。
+func TestPathTraversalIsBlocked(t *testing.T) {
+	// 1) 本地传输：任何跳出同步根目录的名字都拒绝
+	root := filepath.Join(t.TempDir(), "remote")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := NewLocalTransport(root)
+	for _, name := range []string{"../evil.json", "a/../../evil.json", "/etc/passwd", "x\\..\\y.json"} {
+		if err := tr.Put(name, []byte("x")); err == nil {
+			t.Fatalf("Put(%q) 应当被拒", name)
+		}
+		if _, err := tr.Get(name); err == nil {
+			t.Fatalf("Get(%q) 应当被拒", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "evil.json")); err == nil {
+		t.Fatal("文件被写到同步根目录外面去了")
+	}
+	// 正常包名仍然可用
+	if err := tr.Put("A.json", []byte("{}")); err != nil {
+		t.Fatalf("正常名字不该被拒：%v", err)
+	}
+
+	// 2) 合并入口：图片条目的 content 不是合法哈希就整条跳过
+	dbB := openDB(t)
+	evil := SyncItem{
+		ContentHash: model.ContentHash(model.KindImage, "../../etc/passwd"),
+		Kind:        string(model.KindImage),
+		Content:     "../../etc/passwd.png",
+		UseCount:    1,
+		CreatedAt:   model.Now(),
+		UpdatedAt:   model.Now(),
+	}
+	report, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &evil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Inserted != 0 || report.Skipped != 1 {
+		t.Fatalf("恶意条目应当被跳过：%+v", report)
+	}
+	if n, _ := db.Count(dbB); n != 0 {
+		t.Fatalf("恶意条目进库了：%d", n)
 	}
 }

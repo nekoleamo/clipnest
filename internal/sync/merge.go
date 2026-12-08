@@ -8,6 +8,7 @@ import (
 
 	"clipnest/internal/db"
 	"clipnest/internal/model"
+	"clipnest/internal/paths"
 )
 
 // FormatVersion 是载荷格式版本。
@@ -307,6 +308,14 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 }
 
 func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
+	// 图片条目的 content 必须是合法哈希：它会拿来拼本地图片路径与远端 blob 路径。
+	// 对端/备份带来的 `../../x` 在这里就挡掉，别等落库之后到处再防。
+	if remote.Kind == string(model.KindImage) {
+		if _, ok := paths.ImageHashOf(remote.Content); !ok {
+			Logf("SYNC merge skip bad image content %q", remote.Content)
+			return mergedSkipped, nil
+		}
+	}
 	// 本地已经删了（墓碑更新的那条）：不要再被旧数据复活。
 	if deletedAt, ok, err := tombstoneOf(tx, remote.ContentHash); err != nil {
 		return mergedSkipped, err

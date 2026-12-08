@@ -322,10 +322,13 @@ func setLastExport(db *sql.DB, at string) error {
 
 // BlobPath 是图片在远端的位置：blobs/<hash 前2位>/<hash>.png（与本地分片一致）。
 func BlobPath(hash string) string {
-	shard := hash
-	if len(shard) > 2 {
-		shard = shard[:2]
+	// hash 来自 items.content（对端/备份写入的外部数据）：不合法就返回空串，调用方直接跳过。
+	// 不校验的话 `../../x` 会顺着 LocalTransport 的 filepath.Join 写出同步目录、
+	// 也会让 WebDAV 的 URL 多爬一层。
+	if !paths.ValidImageHash(hash) {
+		return ""
 	}
+	shard := hash[:2]
 	return "blobs/" + shard + "/" + hash + ".png"
 }
 
@@ -336,7 +339,11 @@ func pushBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		if change.Op != "upsert" || change.Item == nil || change.Item.Kind != string(model.KindImage) {
 			continue
 		}
-		hash := strings.TrimSuffix(change.Item.Content, ".png")
+		hash, ok := paths.ImageHashOf(change.Item.Content)
+		if !ok {
+			Logf("SYNC blob skip bad content %q", change.Item.Content)
+			continue
+		}
 		// 已经在远端的就别再传一遍：图片条目每改一次备注/置顶都会进增量，
 		// 每次都整张重传的话（全量重推时更是几百兆）纯属浪费
 		if done, err := clipdb.BlobSynced(db, hash); err == nil && done {
@@ -366,7 +373,11 @@ func pullBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		if change.Op != "upsert" || change.Item == nil || change.Item.Kind != string(model.KindImage) {
 			continue
 		}
-		hash := strings.TrimSuffix(change.Item.Content, ".png")
+		hash, ok := paths.ImageHashOf(change.Item.Content)
+		if !ok {
+			Logf("SYNC blob skip bad content %q", change.Item.Content)
+			continue
+		}
 		origin := p.ImageOrigin(hash)
 		if _, err := os.Stat(origin); err == nil {
 			continue

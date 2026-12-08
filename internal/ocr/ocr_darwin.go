@@ -43,8 +43,7 @@ type visionObjC struct {
 
 	nsData, nsArray, nsDictionary, nsString uintptr
 	reqClass, handlerClass                  uintptr
-	selAlloc, selInit, selRelease, selDict  uintptr
-	selDataWithBytes, selWithObjects        uintptr
+	selAlloc, selInit, selRelease           uintptr
 	selPerform, selResults, selCount        uintptr
 	selObjectAt, selTopCandidates, selStr   uintptr
 	selGetCString, selLevel, selLangFix     uintptr
@@ -258,9 +257,6 @@ func loadVision() (*visionObjC, error) {
 	v.selAlloc = sel("alloc")
 	v.selInit = sel("init")
 	v.selRelease = sel("release")
-	v.selDict = sel("dictionary")
-	v.selDataWithBytes = sel("dataWithBytes:length:")
-	v.selWithObjects = sel("arrayWithObjects:count:")
 	v.selPerform = sel("performRequests:error:")
 	v.selResults = sel("results")
 	v.selCount = sel("count")
@@ -280,7 +276,6 @@ func loadVision() (*visionObjC, error) {
 	// 这里一次问清楚，缺哪个就带着名字报错，别等真实识别时才崩。
 	for name, s := range map[string]uintptr{
 		"alloc": v.selAlloc, "init": v.selInit, "release": v.selRelease,
-		"dataWithBytes:length:": v.selDataWithBytes, "arrayWithObjects:count:": v.selWithObjects,
 		"performRequests:error:": v.selPerform, "results": v.selResults, "count": v.selCount,
 		"objectAtIndex:": v.selObjectAt, "topCandidates:": v.selTopCandidates, "string": v.selStr,
 		"getCString:maxLength:encoding:": v.selGetCString,

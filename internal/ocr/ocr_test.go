@@ -43,15 +43,31 @@ func TestBrokenImageDoesNotPanic(t *testing.T) {
 	}
 }
 
-// TestTooManyPixelsIsRejected 高压缩比的大图按像素拦（20000×20000 的纯色 PNG 只有几 MB）。
-func TestTooManyPixelsIsRejected(t *testing.T) {
-	// 造一张宽得离谱但压得极小的图：只声明尺寸、像素全一样 → 文件很小
-	big := pngBytes(t, 9000, 9000)
-	if len(big) > MaxBytes {
-		t.Fatalf("测试图太大（%d 字节），换个更窄的尺寸", len(big))
+// TestPixelCap 像素上限必须钉在 4000 万这条线上：
+// 4K 截图（约 830 万）要放行，刚过上限一点点就要拒——不然「差 10 倍」那种错值也能通过。
+//
+// 这里直接测 checkPixels（尺寸检查），不真的造 4000 万像素的图：那要 324MB 内存。
+func TestPixelCap(t *testing.T) {
+	cases := []struct {
+		w, h int
+		ok   bool
+	}{
+		{3840, 2160, true},    // 4K 截图：必须放行
+		{5120, 2880, true},    // 5K：也在上限内
+		{6324, 6324, true},    // ≈3999 万，刚好在线上
+		{6325, 6325, false},   // ≈4001 万，刚过线
+		{20000, 20000, false}, // 高压缩比的大图
+		{0, 100, false},       // 尺寸不合法
+		{-1, 100, false},
 	}
-	if _, err := Text(big); err == nil || !strings.Contains(err.Error(), "像素") {
-		t.Fatalf("超大像素的图应当按像素拒绝：%v", err)
+	for _, c := range cases {
+		err := checkPixels(c.w, c.h)
+		if c.ok && err != nil {
+			t.Fatalf("%d×%d 应当放行：%v", c.w, c.h, err)
+		}
+		if !c.ok && err == nil {
+			t.Fatalf("%d×%d 应当被拒", c.w, c.h)
+		}
 	}
 }
 
