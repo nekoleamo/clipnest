@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"unicode/utf8"
 )
 
 // Writer 是轮转日志写入器（并发安全）。
@@ -28,10 +29,13 @@ func Open(path string, max int64) (*Writer, error) {
 	if st, err := os.Stat(path); err == nil && st.Size() > max {
 		rotate(path)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return nil, err
 	}
+	// OpenFile 的 mode 只在新建时生效：已装机的 0644 文件不会自动收紧，补一次 chmod。
+	// 日志里会出现主机名、共享路径、设备名与用户文本，不该让本机别的账号读到。
+	_ = f.Chmod(fileMode)
 	w.f = f
 	if st, err := f.Stat(); err == nil {
 		w.size = st.Size()
@@ -75,23 +79,46 @@ func (w *Writer) reopen() error {
 		w.f = nil
 	}
 	rotate(w.path)
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return err
 	}
+	_ = f.Chmod(fileMode)
 	w.f = f
 	w.size = 0
 	return nil
 }
 
 // rotate 把当前文件挪成 .1（旧的 .1 直接丢弃，只留一份历史）。
+//
+// rename 会连权限一起继承：老文件的 0644 会跟着变成 clipnest.log.1，所以这里补一次 chmod。
 func rotate(path string) {
 	if _, err := os.Stat(path); err != nil {
 		return
 	}
 	old := path + ".1"
 	_ = os.Remove(old)
-	_ = os.Rename(path, old)
+	if err := os.Rename(path, old); err == nil {
+		_ = os.Chmod(old, fileMode)
+	}
+}
+
+// fileMode 是日志文件权限：0600，与 settings.json / sync.json 等其余持久化保持一致。
+const fileMode os.FileMode = 0o600
+
+// Clip 把外部可控的字符串截短再进日志。
+//
+// 这类字符串可能来自同步包或备份（单包上限 64MB），直接 %q 能写出几十 MB 的单行日志，
+// 把轮转里的历史冲掉；截断按 rune 退到边界，别切出半个汉字。
+func Clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s…（共 %d 字节）", s[:cut], len(s))
 }
 
 // String 方便日志里报自己（测试用）。

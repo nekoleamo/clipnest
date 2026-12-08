@@ -11,6 +11,7 @@ import (
 
 	"clipnest/internal/backup"
 	clipdb "clipnest/internal/db"
+	"clipnest/internal/logfile"
 	"clipnest/internal/model"
 	"clipnest/internal/paths"
 )
@@ -264,7 +265,7 @@ func logSkipOnce(name, reason string) {
 		}
 	}
 	skipLogged.Store(key, now)
-	Logf("SYNC skip %s: %s", clipForLog(name, 64), reason)
+	Logf("SYNC skip %s: %s", logfile.Clip(name, 64), reason)
 }
 
 // lastRemoteLog 记上次记下来的远端清单，用来「变了才记一行」。
@@ -285,7 +286,7 @@ func logRemoteOnce(names []string) {
 	// 不然一个超长 href 就能撑爆这一行，并被 lastRemoteLog 永久占住。
 	parts := make([]string, len(shown))
 	for i, n := range shown {
-		parts[i] = clipForLog(n, 64)
+		parts[i] = logfile.Clip(n, 64)
 	}
 	joined := strings.Join(parts, ",")
 	key := fmt.Sprintf("%d|%s", len(names), joined)
@@ -307,7 +308,7 @@ func cleanupOwnPackages(transport Transport, device string, names []string) {
 			continue
 		}
 		if err := transport.Remove(name); err != nil {
-			Logf("SYNC 清理旧包 %s 失败：%v", clipForLog(name, 64), err)
+			Logf("SYNC 清理旧包 %s 失败：%v", logfile.Clip(name, 64), err)
 		}
 	}
 }
@@ -361,7 +362,7 @@ func pushBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content %q", clipForLog(change.Item.Content, 64))
+			Logf("SYNC blob skip bad content %q", logfile.Clip(change.Item.Content, 64))
 			continue
 		}
 		// 已经在远端的就别再传一遍：图片条目每改一次备注/置顶都会进增量，
@@ -395,7 +396,7 @@ func pullBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content %q", clipForLog(change.Item.Content, 64))
+			Logf("SYNC blob skip bad content %q", logfile.Clip(change.Item.Content, 64))
 			continue
 		}
 		origin := p.ImageOrigin(hash)

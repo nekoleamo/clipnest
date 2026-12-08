@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"clipnest/internal/logfile"
 )
 
 // Transport 是传输入口：一台设备一个文件，文件名 <device>.json。
@@ -60,7 +62,7 @@ func (t *LocalTransport) resolve(name string) (string, error) {
 	}
 	full := filepath.Join(t.root, name)
 	if !strings.HasPrefix(full, filepath.Clean(t.root)+string(filepath.Separator)) {
-		return "", fmt.Errorf("同步文件名跳出了目录：%q", clipForLog(name, 64))
+		return "", fmt.Errorf("同步文件名跳出了目录：%q", logfile.Clip(name, 64))
 	}
 	// 真实路径再收一道：根目录里若已有指向外部的符号链接（别的程序建的、或换过的挂载盘），
 	// Join 之后的路径会跟着它跑出去，上面的 `..` 校验完全绕得开。
@@ -73,10 +75,10 @@ func (t *LocalTransport) resolve(name string) (string, error) {
 				break // 这一层还不存在（Put 首次写）：后面的段更不会存在
 			}
 			// 权限之类的错误不能当成「不存在」放过：那等于放弃这条校验（fail-open）
-			return "", fmt.Errorf("检查同步路径 %q 失败：%w", clipForLog(name, 64), err)
+			return "", fmt.Errorf("检查同步路径 %q 失败：%w", logfile.Clip(name, 64), err)
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("同步路径里有符号链接，拒绝跟随：%q", clipForLog(name, 64))
+			return "", fmt.Errorf("同步路径里有符号链接，拒绝跟随：%q", logfile.Clip(name, 64))
 		}
 	}
 	return full, nil
@@ -304,7 +306,7 @@ func checkName(name string) error {
 }
 
 func errBadSyncName(name string) error {
-	return fmt.Errorf("非法的同步文件名：%q", clipForLog(name, 64))
+	return fmt.Errorf("非法的同步文件名：%q", logfile.Clip(name, 64))
 }
 
 // Get 读远端一个文件。

@@ -13,6 +13,7 @@ import (
 
 	"clipnest/internal/clip"
 	"clipnest/internal/db"
+	"clipnest/internal/logfile"
 	"clipnest/internal/model"
 	"clipnest/internal/ocr"
 	"clipnest/internal/paths"
@@ -54,7 +55,7 @@ func (j ocrJob) run() {
 	// content 来自同步/备份，是外部可控字段：先严格校验哈希，再拼路径（ImageOrigin 内部还会再削一次）
 	hash, valid := paths.ImageHashOf(item.Content)
 	if !valid {
-		logf("OCR skip id=%d bad content=%q", j.id, item.Content)
+		logf("OCR skip id=%d bad content=%q", j.id, logfile.Clip(item.Content, 64))
 		return
 	}
 	path := j.app.Paths.ImageOrigin(hash)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestRotatesWhenFull 写满上限就轮转成 .1，新的继续从空文件写。
@@ -63,5 +64,66 @@ func TestOpenRotatesOversize(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".1"); err != nil {
 		t.Fatalf("超大的旧文件应当轮转成 .1：%v", err)
+	}
+}
+
+// TestClipTruncates 外部可控字符串进日志前要截断（同步包上限 64MB）。
+func TestClipTruncates(t *testing.T) {
+	long := strings.Repeat("a", 4096)
+	got := Clip(long, 64)
+	if len(got) > 128 || !strings.Contains(got, "4096") {
+		t.Fatalf("长串没截断/没带总长：%q", got)
+	}
+	if Clip("short", 64) != "short" {
+		t.Fatal("短串不该被改")
+	}
+}
+
+// TestClipKeepsValidUTF8 截断不能切在多字节字符中间（日志里出现半个汉字）。
+func TestClipKeepsValidUTF8(t *testing.T) {
+	got := Clip(strings.Repeat("汉", 100), 64) // 64 不是 3 的倍数
+	if !utf8.ValidString(got) {
+		t.Fatalf("截断切在多字节字符中间：%q", got)
+	}
+}
+
+// TestLogFileIsPrivate 日志 0600：里面有主机名、共享路径、设备名与用户文本，
+// 不该让本机别的账号读到；已存在的 0644 文件要在打开时收紧，轮转出来的 .1 同理。
+func TestLogFileIsPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	// 先造一个 0644 的老文件（模拟已装机的日志）
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := Open(path, 1<<10)
+	if err != nil {
+		t.Fatalf("打开失败：%v", err)
+	}
+	defer w.Close()
+
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := st.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("日志权限 %o，应当 0600", perm)
+	}
+
+	// 写爆上限触发轮转：.1 也要是 0600
+	for i := 0; i < 30; i++ {
+		if _, err := w.Write([]byte(strings.Repeat("x", 100) + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatalf("没有轮转出 .1：%v", err)
+	}
+	if perm := old.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("轮转出来的 .1 权限 %o，应当 0600", perm)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"clipnest/internal/backup"
 	"clipnest/internal/db"
@@ -914,26 +913,6 @@ func TestLogRemoteOnceListsNewest(t *testing.T) {
 	logRemoteOnce(huge)
 	if len(got) > 2000 {
 		t.Fatalf("单行日志没削短：%d 字节", len(got))
-	}
-}
-
-// TestClipForLogKeepsValidUTF8 截断不能切在多字节字符中间（日志里出现半个汉字）。
-func TestClipForLogKeepsValidUTF8(t *testing.T) {
-	got := clipForLog(strings.Repeat("汉", 100), 64) // 64 不是 3 的倍数
-	if !utf8.ValidString(got) {
-		t.Fatalf("截断切在多字节字符中间：%q", got)
-	}
-}
-
-// TestClipForLogTruncates 外部可控字符串进日志前要截断（包上限 64MB）。
-func TestClipForLogTruncates(t *testing.T) {
-	long := strings.Repeat("a", 4096)
-	got := clipForLog(long, 64)
-	if len(got) > 128 || !strings.Contains(got, "4096") {
-		t.Fatalf("长串没截断/没带总长：%q", got)
-	}
-	if clipForLog("short", 64) != "short" {
-		t.Fatal("短串不该被改")
 	}
 }
 

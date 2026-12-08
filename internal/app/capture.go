@@ -3,6 +3,7 @@ package app
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"clipnest/internal/clip"
 	"clipnest/internal/sensitive"
@@ -56,7 +57,9 @@ func (a *App) Capture() {
 		// 新图片（或命中已有图片）都排一次识别：ocr_text 为空时后台才有活干
 		a.enqueueOCR(s.Result.ID)
 	}
-	logf("CAPTURE flavors=%s excerpt=%q %s", snap.Flavors, snap.Excerpt, strings.Join(labels, " "))
+	// 摘要只记长度：剪贴板管理器里的「摘要」就是用户刚复制的内容（口令/卡号/私信），
+	// 它和搜索词一样不该进日志——日志会被整份发出去查问题。
+	logf("CAPTURE flavors=%s excerpt 长度 %d %s", snap.Flavors, utf8.RuneCountInString(snap.Excerpt), strings.Join(labels, " "))
 	a.pruneIfDue()
 	a.Refresh()
 	a.RequestRealtimeSync() // 实时模式：1.2 秒后把这条推到远端

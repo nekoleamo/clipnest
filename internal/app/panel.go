@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -376,7 +377,8 @@ func (a *App) applySearchResult(gen int, q string, kind int, group string, limit
 	stale := gen != a.searchGen
 	a.mu.Unlock()
 	if stale {
-		logf("SEARCH drop stale gen=%d now=%d q=%q", gen, a.SearchGen(), q)
+		// 只记长度不记内容：剪贴板管理器的搜索词往往就是用户刚复制的口令/卡号/验证码
+		logf("SEARCH drop stale gen=%d now=%d q 长度 %d", gen, a.SearchGen(), utf8.RuneCountInString(q))
 		return
 	}
 	if r.err != nil {
