@@ -133,7 +133,20 @@ type WebDavTransport struct {
 // 必须显式禁代理：本机 HTTPS_PROXY 会把局域网 NAS 也送进代理，每个请求卡到超时。
 // 连接超时单独设短（3 秒）：出门在外局域网地址不可达时，快速失败才能尽快切到
 // Tailscale 备用地址（整体请求仍留 30 秒，慢的 PROPFIND 不受影响）。
-func NewWebDavTransport(url, remoteDir, user, password string, insecureTLS bool) *WebDavTransport {
+func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bool) *WebDavTransport {
+	// 口令写在地址里（https://user:pass@nas/dav）这种写法也认：取出来交给 SetBasicAuth，
+	// 再从 URL 上剥掉。**必须剥**：net/http 的错误是以 `*url.Error` 返回的，会把整条 URL
+	// （含口令）拼进 error 字符串，而这些 error 一律进 clipnest.log。
+	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && u.User != nil {
+		if user == "" {
+			user = u.User.Username()
+		}
+		if password == "" {
+			password, _ = u.User.Password()
+		}
+		u.User = nil
+		rawURL = u.String()
+	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		Proxy:                 nil,
@@ -145,7 +158,7 @@ func NewWebDavTransport(url, remoteDir, user, password string, insecureTLS bool)
 		ResponseHeaderTimeout: 15 * time.Second,
 	}
 	return &WebDavTransport{
-		base:     strings.TrimRight(url, "/") + "/" + strings.Trim(remoteDir, "/"),
+		base:     strings.TrimRight(rawURL, "/") + "/" + strings.Trim(remoteDir, "/"),
 		user:     user,
 		password: password,
 		client:   &http.Client{Transport: transport, Timeout: 30 * time.Second},

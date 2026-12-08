@@ -103,9 +103,10 @@ func (c Config) Summary() string {
 	case BackendOff:
 		return "未启用"
 	case BackendWebDav:
-		s := "WebDAV " + c.Backend.URL + c.Backend.RemoteDir
+		// 剥掉 userinfo：这行会进设置窗与状态行，也是 logf 里最常见的一段
+		s := "WebDAV " + redactURL(c.Backend.URL) + c.Backend.RemoteDir
 		if c.Backend.FallbackURL != "" {
-			s += "（备用 " + c.Backend.FallbackURL + "）"
+			s += "（备用 " + redactURL(c.Backend.FallbackURL) + "）"
 		}
 		return s
 	case BackendLocalDir:

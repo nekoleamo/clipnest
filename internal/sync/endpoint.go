@@ -28,8 +28,9 @@ type Endpoint struct {
 	URL   string
 }
 
-// String 给日志与状态行用。
-func (e Endpoint) String() string { return e.Label + " " + e.URL }
+// String 给日志与状态行用：地址里的口令必须剥掉——它会被写进 clipnest.log，
+// 也会出现在底栏状态里（`SYNC ok via=…`），排查时整份日志都要外发。
+func (e Endpoint) String() string { return e.Label + " " + redactURL(e.URL) }
 
 // endpoints 把后端配置里的地址展开成候选列表（主地址在前）。
 func endpoints(b Backend) []Endpoint {
@@ -64,7 +65,7 @@ func hostPort(raw string) (string, error) {
 	}
 	host := u.Hostname()
 	if host == "" {
-		return "", fmt.Errorf("地址里没有主机名：%s", raw)
+		return "", fmt.Errorf("地址里没有主机名：%s", redactURL(raw))
 	}
 	if port := u.Port(); port != "" {
 		return net.JoinHostPort(host, port), nil
@@ -75,7 +76,7 @@ func hostPort(raw string) (string, error) {
 	case "http":
 		return net.JoinHostPort(host, "80"), nil
 	}
-	return "", fmt.Errorf("认不出协议：%s", raw)
+	return "", fmt.Errorf("认不出协议：%s", redactURL(raw))
 }
 
 // Reachable 用 TCP 拨一次，判断地址是否活着（1.2 秒超时）。

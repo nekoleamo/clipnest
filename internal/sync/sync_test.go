@@ -638,6 +638,39 @@ func TestRedactURLHidesCredentials(t *testing.T) {
 	}
 }
 
+// TestCredentialsNeverReachLogs redactURL 只挡住了几条显式日志：真正的主路径是
+// Endpoint.String()（→ report.Endpoint → 底栏与 logf）、Config.Summary()，以及
+// net/http 的 *url.Error（它把整条 URL 拼进 error 串，而这些 error 一律进日志）。
+func TestCredentialsNeverReachLogs(t *testing.T) {
+	const secret = "s3cret-pass"
+	raw := "https://alice:" + secret + "@nas.local:5005/dav"
+
+	if got := (Endpoint{Label: "局域网", URL: raw}).String(); strings.Contains(got, secret) || strings.Contains(got, "alice") {
+		t.Fatalf("Endpoint.String 漏了口令：%q", got)
+	}
+
+	cfg := DefaultConfig()
+	cfg.Backend = Backend{Kind: BackendWebDav, URL: raw, RemoteDir: "/clipnest"}
+	if got := cfg.Summary(); strings.Contains(got, secret) {
+		t.Fatalf("Config.Summary 漏了口令：%q", got)
+	}
+
+	// 传输层：URL 上的 userinfo 要转成 BasicAuth，且 base 里一点不留
+	tr := NewWebDavTransport("https://alice:"+secret+"@127.0.0.1:1/dav", "clipnest", "", "", false)
+	if strings.Contains(tr.base, secret) || strings.Contains(tr.base, "alice") {
+		t.Fatalf("transport.base 里还留着 userinfo：%q", tr.base)
+	}
+	if tr.user != "alice" || tr.password != secret {
+		t.Fatalf("userinfo 没转成 BasicAuth：%q/%q", tr.user, tr.password)
+	}
+	// 连不上时的错误串（*url.Error）同样不能带口令
+	if _, err := tr.List(); err == nil {
+		t.Fatal("127.0.0.1:1 不该连上")
+	} else if strings.Contains(err.Error(), secret) {
+		t.Fatalf("http 错误串漏了口令：%v", err)
+	}
+}
+
 // TestClipForLogTruncates 外部可控字符串进日志前要截断（包上限 64MB）。
 func TestClipForLogTruncates(t *testing.T) {
 	long := strings.Repeat("a", 4096)
