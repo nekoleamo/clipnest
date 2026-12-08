@@ -3,11 +3,13 @@ package sync
 import (
 	"bytes"
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"clipnest/internal/backup"
 	"clipnest/internal/db"
@@ -671,6 +673,30 @@ func TestCredentialsNeverReachLogs(t *testing.T) {
 	}
 }
 
+// TestRedactURLFailsClosedOnBadInput 解析不了时也必须剥口令：
+// 旧实现「解析失败就原样返回」正是 fail-open，而带空格的地址恰好解析失败。
+func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
+	raw := "https://ali ce:s3cret@nas.local/dav"
+	if _, err := url.Parse(raw); err == nil {
+		t.Fatal("这个地址本来应该解析失败（用例前提变了）")
+	}
+	if got := redactURL(raw); strings.Contains(got, "s3cret") {
+		t.Fatalf("解析失败时漏了口令：%q", got)
+	}
+	tr := NewWebDavTransport(raw, "clipnest", "", "", false)
+	if strings.Contains(tr.base, "s3cret") {
+		t.Fatalf("解析失败时 transport.base 带着口令：%q", tr.base)
+	}
+}
+
+// TestClipForLogKeepsValidUTF8 截断不能切在多字节字符中间（日志里出现半个汉字）。
+func TestClipForLogKeepsValidUTF8(t *testing.T) {
+	got := clipForLog(strings.Repeat("汉", 100), 64) // 64 不是 3 的倍数
+	if !utf8.ValidString(got) {
+		t.Fatalf("截断切在多字节字符中间：%q", got)
+	}
+}
+
 // TestClipForLogTruncates 外部可控字符串进日志前要截断（包上限 64MB）。
 func TestClipForLogTruncates(t *testing.T) {
 	long := strings.Repeat("a", 4096)
@@ -696,8 +722,13 @@ func TestLocalTransportRejectsSymlinkEscape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret.json"), []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
-		t.Skipf("这个平台建不了符号链接：%v", err)
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"link", filepath.Join("a", "link")} {
+		if err := os.Symlink(outside, filepath.Join(root, link)); err != nil {
+			t.Skipf("这个平台建不了符号链接：%v", err)
+		}
 	}
 	tr := NewLocalTransport(root)
 	if _, err := tr.Get("link/secret.json"); err == nil {
@@ -708,6 +739,10 @@ func TestLocalTransportRejectsSymlinkEscape(t *testing.T) {
 	}
 	if err := tr.Remove("link/secret.json"); err == nil {
 		t.Fatal("Remove 跟着符号链接删到根目录外了")
+	}
+	// 嵌套一层（a/link）同样要挡：上面的逐段检查不能只看第一段
+	if _, err := tr.Get("a/link/secret.json"); err == nil {
+		t.Fatal("Get 跟着嵌套的符号链接读到根目录外了")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "secret.json")); err != nil {
 		t.Fatalf("根目录外的文件被动了：%v", err)

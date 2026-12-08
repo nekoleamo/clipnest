@@ -69,7 +69,11 @@ func (t *LocalTransport) resolve(name string) (string, error) {
 		cur = filepath.Join(cur, seg)
 		fi, err := os.Lstat(cur)
 		if err != nil {
-			break // 这一层还不存在（Put 首次写）：后面的段更不会存在
+			if errors.Is(err, os.ErrNotExist) {
+				break // 这一层还不存在（Put 首次写）：后面的段更不会存在
+			}
+			// 权限之类的错误不能当成「不存在」放过：那等于放弃这条校验（fail-open）
+			return "", fmt.Errorf("检查同步路径 %q 失败：%w", clipForLog(name, 64), err)
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("同步路径里有符号链接，拒绝跟随：%q", clipForLog(name, 64))
@@ -137,15 +141,15 @@ func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bo
 	// 口令写在地址里（https://user:pass@nas/dav）这种写法也认：取出来交给 SetBasicAuth，
 	// 再从 URL 上剥掉。**必须剥**：net/http 的错误是以 `*url.Error` 返回的，会把整条 URL
 	// （含口令）拼进 error 字符串，而这些 error 一律进 clipnest.log。
-	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && u.User != nil {
+	// stripUserinfo 解析失败也会做字符串裁剪，所以这里没有「解析不了就带着口令继续」的分支。
+	if clean, u, p := stripUserinfo(rawURL); clean != "" {
 		if user == "" {
-			user = u.User.Username()
+			user = u
 		}
 		if password == "" {
-			password, _ = u.User.Password()
+			password = p
 		}
-		u.User = nil
-		rawURL = u.String()
+		rawURL = clean
 	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{

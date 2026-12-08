@@ -44,17 +44,42 @@ func endpoints(b Backend) []Endpoint {
 	return out
 }
 
+// stripUserinfo 把地址里的 userinfo（`user:pass@`）剥掉，顺手把凭据取出来。
+//
+// 解析失败时**退化成字符串裁剪**而不是原样返回：这个函数唯一的职责就是别让口令漏出去，
+// 「解析不了就当没事」正是 fail-open——地址里多一个空格会让 url.Parse 失败，口令照样被打印。
+func stripUserinfo(raw string) (clean, user, password string) {
+	s := strings.TrimSpace(raw)
+	if u, err := url.Parse(s); err == nil {
+		if u.User == nil {
+			return raw, "", ""
+		}
+		user = u.User.Username()
+		password, _ = u.User.Password()
+		u.User = nil
+		return u.String(), user, password
+	}
+	// 退化路径：`scheme://` 之后、第一个 `/` 之前出现 `@` 就把这一段整段砍掉
+	if i := strings.Index(s, "://"); i >= 0 {
+		rest := s[i+3:]
+		end := len(rest)
+		if j := strings.IndexByte(rest, '/'); j >= 0 {
+			end = j
+		}
+		if at := strings.IndexByte(rest[:end], '@'); at >= 0 {
+			return s[:i+3] + rest[at+1:], "", ""
+		}
+	}
+	return raw, "", ""
+}
+
 // redactURL 把地址里的 userinfo（口令）剥掉再打日志/上界面。
 //
 // WebDAV 地址允许写成 https://user:pass@nas:5005/dav：原样写进 clipnest.log
 // 就是口令长期明文落盘，而排查习惯恰恰是「把 clipnest.log 发给开发者」。
 func redactURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = nil
-	return u.String()
+	clean, _, _ := stripUserinfo(raw)
+	return clean
 }
 
 // hostPort 从 URL 取可拨号地址（补默认端口）。
@@ -131,7 +156,8 @@ func ResolveEndpoint(b Backend, probe time.Duration) (Endpoint, error) {
 		// 只有一个地址就没有「切换」可言，直接用它（失败让同步自己报错）。
 		return candidates[0], nil
 	}
-	key := candidates[0].URL + "\x00" + candidates[1].URL
+	// 缓存键也走净化后的地址：口令没必要以明文长住在内存里的 map 键上
+	key := redactURL(candidates[0].URL) + "\x00" + redactURL(candidates[1].URL)
 
 	endpointMu.Lock()
 	if c, ok := endpointCache[key]; ok && time.Now().Before(c.until) {
@@ -160,7 +186,7 @@ func ForgetEndpoint(b Backend) {
 	if len(candidates) < 2 {
 		return
 	}
-	key := candidates[0].URL + "\x00" + candidates[1].URL
+	key := redactURL(candidates[0].URL) + "\x00" + redactURL(candidates[1].URL)
 	endpointMu.Lock()
 	delete(endpointCache, key)
 	endpointMu.Unlock()

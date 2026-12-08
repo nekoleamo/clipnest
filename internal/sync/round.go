@@ -262,7 +262,7 @@ func logSkipOnce(name, reason string) {
 		}
 	}
 	skipLogged.Store(key, now)
-	Logf("SYNC skip %s: %s", name, reason)
+	Logf("SYNC skip %s: %s", clipForLog(name, 64), reason)
 }
 
 // lastRemoteLog 记上次记下来的远端清单，用来「变了才记一行」。
@@ -276,7 +276,7 @@ func logRemoteOnce(names []string) {
 		return
 	}
 	lastRemoteLog = key
-	Logf("SYNC remote %d 个包：%s", len(names), key)
+	Logf("SYNC remote %d 个包：%s", len(names), clipForLog(key, 512))
 }
 
 // cleanupOwnPackages 删掉本机超过保留期的增量包。
@@ -290,7 +290,7 @@ func cleanupOwnPackages(transport Transport, device string, names []string) {
 			continue
 		}
 		if err := transport.Remove(name); err != nil {
-			Logf("SYNC 清理旧包 %s 失败：%v", name, err)
+			Logf("SYNC 清理旧包 %s 失败：%v", clipForLog(name, 64), err)
 		}
 	}
 }

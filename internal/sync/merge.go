@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"clipnest/internal/db"
 	"clipnest/internal/model"
@@ -323,7 +324,11 @@ func clipForLog(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return fmt.Sprintf("%s…（共 %d 字节）", s[:max], len(s))
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut-- // 别切在多字节字符中间，否则日志里是半个汉字
+	}
+	return fmt.Sprintf("%s…（共 %d 字节）", s[:cut], len(s))
 }
 
 func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
