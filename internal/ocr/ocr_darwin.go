@@ -275,6 +275,24 @@ func loadVision() (*visionObjC, error) {
 	v.selInitWithObjects = sel("initWithObjects:count:")
 	v.selInitWithUTF8 = sel("initWithUTF8String:")
 	v.selSetLanguages = sel("setRecognitionLanguages:")
+
+	// 漏绑一个 selector 就是 objc_msgSend(…, 0)：直接打到地址 0 崩进程。
+	// 这里一次问清楚，缺哪个就带着名字报错，别等真实识别时才崩。
+	for name, s := range map[string]uintptr{
+		"alloc": v.selAlloc, "init": v.selInit, "release": v.selRelease,
+		"dataWithBytes:length:": v.selDataWithBytes, "arrayWithObjects:count:": v.selWithObjects,
+		"performRequests:error:": v.selPerform, "results": v.selResults, "count": v.selCount,
+		"objectAtIndex:": v.selObjectAt, "topCandidates:": v.selTopCandidates, "string": v.selStr,
+		"getCString:maxLength:encoding:": v.selGetCString,
+		"setRecognitionLevel:":           v.selLevel, "setUsesLanguageCorrection:": v.selLangFix,
+		"initWithData:options:": v.selInitWithData, "initWithBytes:length:": v.selInitWithBytes,
+		"initWithObjects:count:": v.selInitWithObjects, "initWithUTF8String:": v.selInitWithUTF8,
+		"setRecognitionLanguages:": v.selSetLanguages,
+	} {
+		if s == 0 {
+			return nil, fmt.Errorf("Vision 初始化失败：selector %q 没绑上", name)
+		}
+	}
 	return v, nil
 }
 

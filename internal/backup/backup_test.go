@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"clipnest/internal/db"
@@ -214,5 +215,29 @@ func TestBackupRoundtripWithSnippets(t *testing.T) {
 	}
 	if n, _ := db.CountSnippets(dst2); n != 0 {
 		t.Fatalf("老包不该带出片段：%d", n)
+	}
+}
+
+// TestExportExcludesOCRText 备份里不能有识别文字：它是本机派生数据，
+// 而且可能是从敏感应用截图里认出来的明文（口令/验证码），不该跟着 .cnbak 走。
+func TestExportExcludesOCRText(t *testing.T) {
+	src := openDB(t)
+	res, err := db.Upsert(src, model.NewImage("abc.png", 800, 600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetOCRText(src, res.ID, "这段识别文字不该进备份"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := ExportBytes(src, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Open(blob, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "这段识别文字不该进备份") {
+		t.Fatal("识别文字被写进备份了")
 	}
 }

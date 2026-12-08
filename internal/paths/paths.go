@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // 根目录下的固定文件名。
@@ -107,14 +108,58 @@ func (p Paths) EnsureImageDirs(hash string) (origin, thumb string, err error) {
 }
 
 // ImageName 是契约 4：items.content 里存的图片文件名。
-func imageName(hash string) string { return hash + ".png" }
+func imageName(hash string) string { return sanitizeHash(hash) + ".png" }
 
 // shard 是分片目录名：哈希前 2 个字符（避免单个目录堆几十万文件）。
 func shard(hash string) string {
-	if len(hash) >= 2 {
-		return hash[:2]
+	safe := sanitizeHash(hash)
+	if len(safe) >= 2 {
+		return safe[:2]
 	}
 	return "00"
+}
+
+// sanitizeHash 把哈希削成「只有十六进制字符、最长 64」。
+//
+// 拼路径前必须削一遍：items.content 里的文件名不总是本机生成的——同步合并与备份导入都会把
+// 对端/外来数据写进来，`../../etc/passwd` 这种会让 filepath.Join 跳出数据根目录。
+// 合法哈希本来就是十六进制，所以这个函数对正常数据没有影响。
+func sanitizeHash(hash string) string {
+	var b strings.Builder
+	for i := 0; i < len(hash) && b.Len() < 64; i++ {
+		switch c := hash[i]; {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// ValidImageHash 判断一个图片哈希是否合法：6~64 位小写十六进制。
+//
+// items.content 里的文件名不总是本机生成的——同步合并与备份导入都会把对端/外来数据写进来，
+// 所以凡是拿它拼路径的地方都先过这一关（`../../etc/passwd` 这种会把路径带出数据根目录）。
+func ValidImageHash(hash string) bool {
+	if len(hash) < 6 || len(hash) > 64 {
+		return false
+	}
+	for i := 0; i < len(hash); i++ {
+		c := hash[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// ImageHashOf 从 items.content（`<hash>.png`）取出哈希并校验；不合法返回 false。
+func ImageHashOf(content string) (string, bool) {
+	hash := strings.TrimSuffix(content, ".png")
+	if !ValidImageHash(hash) {
+		return "", false
+	}
+	return hash, true
 }
 
 // platformRoot 是纯函数版：不读环境，便于测试三分支。

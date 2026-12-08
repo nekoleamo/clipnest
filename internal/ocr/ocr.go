@@ -23,7 +23,7 @@ import (
 // 所以字节数管「读文件」，像素数管「解出来的内存」，两条都要过。
 const (
 	MaxBytes  = 4 << 20
-	MaxPixels = 4000 * 1000 // 4000 万像素 ≈ 4K 截图（约 830 万）的 5 倍
+	MaxPixels = 40_000_000 // 4000 万像素：4K 截图约 830 万，留足余量；再大解码就要几百 MB
 )
 
 // ErrUnsupported 表示这个平台没有实现（Windows 留空实现，设置项也隐藏）。
@@ -46,7 +46,10 @@ func Text(data []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("不是能识别的图片：%w", err)
 	}
-	if cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return "", fmt.Errorf("图片尺寸不合法（%d×%d）", cfg.Width, cfg.Height)
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
 		return "", fmt.Errorf("图片太大（%d×%d，超过 %d 万像素），跳过识别", cfg.Width, cfg.Height, MaxPixels/10000)
 	}
 	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {

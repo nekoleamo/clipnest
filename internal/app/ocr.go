@@ -7,14 +7,15 @@
 package app
 
 import (
+	"io"
 	"os"
 	"runtime"
-	"strings"
 
 	"clipnest/internal/clip"
 	"clipnest/internal/db"
 	"clipnest/internal/model"
 	"clipnest/internal/ocr"
+	"clipnest/internal/paths"
 )
 
 // recognizeImage 是识别入口：测试里换成假实现，免得单测依赖 Vision。
@@ -44,18 +45,34 @@ func (j ocrJob) run() {
 	if err != nil || !ok || item.Kind != model.KindImage {
 		return
 	}
+	if item.Sensitive {
+		return // 排队后被标成敏感了：同样不识别
+	}
 	if db.OCRText(j.app.Store.DB, j.id) != "" {
 		return // 已经识别过（去重命中的老图片）
 	}
-	path := j.app.Paths.ImageOrigin(strings.TrimSuffix(item.Content, ".png"))
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > ocr.MaxBytes {
-		logf("OCR skip id=%d size=%d err=%v", j.id, infoSize(info), err)
+	// content 来自同步/备份，是外部可控字段：先严格校验哈希，再拼路径（ImageOrigin 内部还会再削一次）
+	hash, valid := paths.ImageHashOf(item.Content)
+	if !valid {
+		logf("OCR skip id=%d bad content=%q", j.id, item.Content)
 		return
 	}
-	data, err := os.ReadFile(path)
+	path := j.app.Paths.ImageOrigin(hash)
+
+	// 不信任 Stat：字符设备（/dev/zero）与稀疏文件能让 size 骗人，读的时候也按上限截断
+	f, err := os.Open(path)
+	if err != nil {
+		logf("OCR open failed id=%d: %v", j.id, err)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, ocr.MaxBytes+1))
+	f.Close()
 	if err != nil {
 		logf("OCR read failed id=%d: %v", j.id, err)
+		return
+	}
+	if len(data) > ocr.MaxBytes {
+		logf("OCR skip id=%d too large", j.id)
 		return
 	}
 	text, err := recognizeImage(data)
@@ -75,17 +92,16 @@ func (j ocrJob) run() {
 	j.app.invalidate() // 列表/预览下一帧能读到 ocr_text
 }
 
-func infoSize(info os.FileInfo) int64 {
-	if info == nil {
-		return 0
-	}
-	return info.Size()
-}
-
 // enqueueOCR 把一张刚入库的图片排进识别队列（没开开关就直接返回）。
 func (a *App) enqueueOCR(id int64) {
 	set := a.settingsSnapshot()
 	if !set.OCRImages {
+		return
+	}
+	// 敏感条目（密码管理器/银行页这些被身份过滤打标的）不识别：
+	// 识别会把像素里的口令转成明文写进 ocr_text 并进全文索引，等于绕过了契约 7 的意图。
+	if item, ok, err := db.Get(a.Store.DB, id); err == nil && ok && item.Sensitive {
+		logf("OCR skip sensitive id=%d", id)
 		return
 	}
 	select {

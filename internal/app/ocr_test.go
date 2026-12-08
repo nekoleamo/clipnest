@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"clipnest/internal/db"
+	"clipnest/internal/model"
 	"clipnest/internal/store"
 )
 
@@ -96,4 +97,54 @@ func recordImage(t *testing.T, a *App, w, h int) int64 {
 		t.Fatal(err)
 	}
 	return stored[0].Result.ID
+}
+
+// TestOCRSkipsSensitive 敏感条目不识别：识别会把像素里的口令转成明文并进全文索引，
+// 那等于绕过契约 7 的「按应用身份过滤」。
+func TestOCRSkipsSensitive(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.Settings.OCRImages = true
+	a.mu.Unlock()
+
+	called := false
+	old := recognizeImage
+	recognizeImage = func([]byte) (string, error) { called = true; return "不该出现", nil }
+	t.Cleanup(func() { recognizeImage = old })
+
+	id := recordImage(t, a, 48, 32)
+	yes := true
+	if err := db.UpdateMeta(a.Store.DB, id, db.MetaPatch{Sensitive: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	a.enqueueOCR(id)
+	time.Sleep(150 * time.Millisecond)
+	if called {
+		t.Fatal("敏感条目还是被送去识别了")
+	}
+	if db.OCRText(a.Store.DB, id) != "" {
+		t.Fatal("敏感条目被写进了识别文字")
+	}
+}
+
+// TestOCRRejectsMaliciousContent content 来自同步/备份，可能带路径穿越：不合法就跳过。
+func TestOCRRejectsMaliciousContent(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.Settings.OCRImages = true
+	a.mu.Unlock()
+	called := false
+	old := recognizeImage
+	recognizeImage = func([]byte) (string, error) { called = true; return "x", nil }
+	t.Cleanup(func() { recognizeImage = old })
+
+	res, err := db.Upsert(a.Store.DB, model.NewImage("../../etc/passwd.png", 10, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.enqueueOCR(res.ID)
+	time.Sleep(150 * time.Millisecond)
+	if called {
+		t.Fatal("不合法 content 还是被读了文件")
+	}
 }

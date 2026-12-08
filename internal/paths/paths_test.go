@@ -108,3 +108,45 @@ func TestPlatformMatchesThisOS(t *testing.T) {
 		t.Fatalf("根目录 %q", p.Root())
 	}
 }
+
+// TestImagePathsNeverEscapeRoot 图片路径不因外来 content 跳出数据根目录。
+// items.content 会经同步合并与备份导入写进来（`../../etc/passwd` 这种），拼路径前必须净化。
+func TestImagePathsNeverEscapeRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	p := FromRoot(root)
+	for _, evil := range []string{
+		"../../etc/passwd",
+		"/etc/passwd",
+		"..\\..\\windows\\system32",
+		"a/../../../../tmp/x",
+		strings.Repeat("a", 500),
+	} {
+		for _, got := range []string{p.ImageOrigin(evil), p.ImageThumbnail(evil)} {
+			if !strings.HasPrefix(got, p.ImagesDir()+string(filepath.Separator)) {
+				t.Fatalf("content=%q 拼出了数据根目录之外：%s", evil, got)
+			}
+		}
+	}
+}
+
+// TestValidImageHash 严格白名单：只有 6~64 位小写十六进制算合法。
+func TestValidImageHash(t *testing.T) {
+	ok := []string{strings.Repeat("a1", 32), "abcdef", "0123456789abcdef"}
+	bad := []string{"", "abc", "../../etc/passwd", "ABCDEF0", "xyz123", strings.Repeat("a", 65)}
+	for _, h := range ok {
+		if !ValidImageHash(h) {
+			t.Fatalf("应当合法：%q", h)
+		}
+	}
+	for _, h := range bad {
+		if ValidImageHash(h) {
+			t.Fatalf("不该合法：%q", h)
+		}
+	}
+	if hash, good := ImageHashOf("a1b2c3.png"); !good || hash != "a1b2c3" {
+		t.Fatalf("ImageHashOf 取哈希失败：%q %v", hash, good)
+	}
+	if _, good := ImageHashOf("../../etc/passwd.png"); good {
+		t.Fatal("路径穿越的文件名不该通过校验")
+	}
+}
