@@ -522,17 +522,24 @@ func TestHistoryMaintenanceLeavesSnippetsAlone(t *testing.T) {
 		}
 	}
 
-	items, _ := s.Count()
+	items, err := s.Count()
+	if err != nil {
+		t.Fatalf("Count 出错：%v", err)
+	}
 	if items != 5 {
 		t.Fatalf("前置：应当 5 条历史，实际 %d", items)
 	}
 	if _, err := s.Prune(2); err != nil {
 		t.Fatalf("裁剪失败：%v", err)
 	}
-	if left, _ := s.Count(); left != 2 {
+	if left, err := s.Count(); err != nil {
+		t.Fatalf("Count 出错：%v", err)
+	} else if left != 2 {
 		t.Fatalf("裁剪后应当剩 2 条，实际 %d", left)
 	}
-	if n, _ := db.CountSnippets(s.DB); n != 2 {
+	if n, err := db.CountSnippets(s.DB); err != nil {
+		t.Fatalf("CountSnippets 出错：%v", err)
+	} else if n != 2 {
 		t.Fatalf("裁剪把片段带走了：%d", n)
 	}
 
@@ -565,7 +572,9 @@ func TestHistoryMaintenanceLeavesSnippetsAlone(t *testing.T) {
 	if _, err := s.ClearAll(); err != nil {
 		t.Fatalf("清空失败：%v", err)
 	}
-	if n, _ := db.CountSnippets(s.DB); n != 2 {
+	if n, err := db.CountSnippets(s.DB); err != nil {
+		t.Fatalf("CountSnippets 出错：%v", err)
+	} else if n != 2 {
 		t.Fatalf("清空历史把片段带走了：%d", n)
 	}
 	if n, err := s.Count(); err != nil {

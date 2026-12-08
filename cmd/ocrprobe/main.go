@@ -109,14 +109,14 @@ func batch(dir string) {
 		fmt.Printf("✅ %-42s %6s  %3d 行  %s\n", label,
 			elapsed.Round(time.Millisecond), len(lines(text)), firstLine(text))
 	}
-	avg := time.Duration(0)
 	if timed > 1 {
-		avg = total / time.Duration(timed-1)
-	}
-	fmt.Printf("\n共 %d 张（失败 %d，另跳过 %d 个非 png/jpg）：热态平均 %s，最慢 %s\n",
-		len(files), failed, skipped, avg.Round(time.Millisecond), slowest.Round(time.Millisecond))
-	if timed <= 1 {
-		fmt.Printf("（只成功识别了 %d 张：第一张含 Vision 初始化，不作判据；至少跑 3 张）\n", timed)
+		avg := total / time.Duration(timed-1)
+		fmt.Printf("\n共 %d 张（失败 %d，另跳过 %d 个非 png/jpg）：热态平均 %s，最慢 %s\n",
+			len(files), failed, skipped, avg.Round(time.Millisecond), slowest.Round(time.Millisecond))
+	} else {
+		// 成功样本不够时别把 0s 当实测值打出去：平均与最慢都没有意义
+		fmt.Printf("\n共 %d 张（失败 %d，另跳过 %d 个非 png/jpg）：只成功识别了 %d 张，不足判据（第一张含 Vision 初始化），平均与最慢不打印；至少跑 3 张\n",
+			len(files), failed, skipped, timed)
 	}
 	if failed > 0 {
 		os.Exit(1)

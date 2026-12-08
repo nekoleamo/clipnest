@@ -90,9 +90,25 @@ def strip_media(text):
             k += 1
         cursor = k + 1
 
+def hero_px(text, selector):
+    """取某选择器规则里的 --text-hero 像素值（取不到返回 None）。"""
+    for b in rule_bodies(text, selector):
+        m = re.search(r'--text-hero:\s*(\d+)px', b)
+        if m:
+            return int(m.group(1))
+    return None
+
+def check_hero(text, where):
+    """英文档必须有 px 值，且**不能与中文档同值**——同值就是「英文页套中文那一档」的回归。"""
+    en = hero_px(text, 'html[lang="en"] {')
+    zh = hero_px(text, ':root {')
+    if en is None:
+        fail.append(f'site/style.css: {where}缺 html[lang="en"] {{ --text-hero: <数值>px }}（英文页会套中文那一档）')
+    elif zh is not None and en == zh:
+        fail.append(f'site/style.css: {where}英文档 --text-hero 与中文同为 {zh}px（英文页套了中文那一档）')
+
 root_css = strip_media(css)
-if not any(re.search(r'--text-hero:\s*\d+px', b) for b in rule_bodies(root_css, 'html[lang="en"] {')):
-    fail.append('site/style.css: 媒体查询之外缺 html[lang="en"] { --text-hero: <数值>px }（英文页会套中文那一档）')
+check_hero(root_css, '媒体查询之外')
 
 # 窄屏也要有英文档，否则手机上英文标题会用中文尺寸
 def block_after(text, marker):
@@ -115,8 +131,7 @@ for mq in ('@media (max-width: 880px)', '@media (max-width: 480px)'):
     if block is None:
         fail.append(f'site/style.css: 缺 {mq} 断点')
         continue
-    if not any(re.search(r'--text-hero:\s*\d+px', b) for b in rule_bodies(block, 'html[lang="en"] {')):
-        fail.append(f'site/style.css: {mq} 里缺 html[lang="en"] 的 --text-hero 值')
+    check_hero(block, f'{mq} 里')
 
 if fail:
     print("❌ 官网结构检查没通过：")
