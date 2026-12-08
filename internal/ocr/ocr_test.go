@@ -2,6 +2,8 @@ package ocr
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"strings"
@@ -69,6 +71,34 @@ func TestPixelCap(t *testing.T) {
 			t.Fatalf("%d×%d 应当被拒", c.w, c.h)
 		}
 	}
+}
+
+// TestTextRejectsHugePixels 端到端钉住「DecodeConfig 的尺寸 → 像素闸门」这条路径：
+// 只拼一个 IHDR 声明 20000×20000 的 PNG 头（不造像素，也不占内存），Text 要在像素闸门就报错。
+// 只单测 checkPixels 挡不住回归——调用被挪走或传错参数时那些用例仍全绿。
+func TestTextRejectsHugePixels(t *testing.T) {
+	_, err := Text(hugeHeaderPNG(20000, 20000))
+	if err == nil || !strings.Contains(err.Error(), "像素") {
+		t.Fatalf("20000×20000 的头应当被像素闸门拒掉：%v", err)
+	}
+}
+
+// hugeHeaderPNG 拼一个只有 IHDR 的 PNG：DecodeConfig 只读头，够触发像素闸门。
+func hugeHeaderPNG(w, h uint32) []byte {
+	data := make([]byte, 13)
+	binary.BigEndian.PutUint32(data[0:], w)
+	binary.BigEndian.PutUint32(data[4:], h)
+	data[8], data[9], data[10], data[11], data[12] = 8, 2, 0, 0, 0 // 位深/真彩色/无压缩/无过滤/非隔行
+	chunk := append([]byte("IHDR"), data...)
+
+	var b bytes.Buffer
+	b.Write([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	binary.Write(&b, binary.BigEndian, uint32(len(data)))
+	b.Write(chunk)
+	crc := crc32.NewIEEE()
+	crc.Write(chunk)
+	binary.Write(&b, binary.BigEndian, crc.Sum32())
+	return b.Bytes()
 }
 
 // pngBytes 造一张纯色 PNG（同色块压缩率高，便于测像素上限）。

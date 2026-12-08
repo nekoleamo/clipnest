@@ -566,6 +566,14 @@ func TestPathTraversalIsBlocked(t *testing.T) {
 		t.Fatalf("正常名字不该被拒：%v", err)
 	}
 
+	// WebDAV 的 Remove 同样要在拼 URL 之前挡掉坏名字（client 为 nil：走到网络就说明校验没生效）
+	dav := &WebDavTransport{base: "http://127.0.0.1:1/dav"}
+	for _, name := range []string{"../evil.json", "/etc/passwd", "x\\..\\y.json"} {
+		if err := dav.Remove(name); err == nil || !strings.Contains(err.Error(), "非法") {
+			t.Fatalf("WebDAV Remove(%q) 应当被 checkName 拒：%v", name, err)
+		}
+	}
+
 	// 2) 合并入口：图片条目的 content 不是合法哈希就整条跳过
 	dbB := openDB(t)
 	evil := SyncItem{

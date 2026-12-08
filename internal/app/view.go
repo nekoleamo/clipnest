@@ -574,8 +574,19 @@ func (a *App) bindKeys(root ui.Element, c *ui.Context) {
 	}
 }
 
-// slotWidth 是「⌘1」角标的宽度：10pt 字下 ⌘ + 数字约 16pt，留一点余量。
-const slotWidth = 22
+// slotWidthFor 是行内序号角标的宽度（10pt 字）。
+//
+// macOS 的「⌘1」约 16pt，22 够；Windows/Linux 的「Ctrl+1」有 6 个字符（约 28pt），
+// 给 22 会折成两行——而两行式的第二行高度是固定的（rowMarkLineH），折行直接被裁掉。
+func slotWidthFor(label string) float32 {
+	if len([]rune(label)) > 2 {
+		return 32
+	}
+	return 22
+}
+
+// slotWidth 是当前平台上序号角标的宽度。
+func slotWidth() float32 { return slotWidthFor(Slot(0)) }
 
 // rowMarkLineH 是列表行第二行的固定高度：两行式靠它稳住行高（图标与 10pt 小字都放进这条线里）。
 const rowMarkLineH = 15
@@ -701,7 +712,7 @@ func (a *App) listView(c *ui.Context, l panelLayout) {
 								meta := metaColor(fg, th, index == sel)
 								if index < 9 {
 									// 宽度要放得下「⌘1」：定 12 时会在 ⌘ 与数字之间折行（实测）
-									ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth)
+									ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth())
 								}
 								var sumEl ui.Element
 								sumEl = a.summaryText(c, row.Summary, q, fg, th).FontSize(fsCaption).TextColor(fg).Grow(1).Ellipsis("…").
@@ -750,7 +761,7 @@ func (a *App) listView(c *ui.Context, l panelLayout) {
 								ui.Row(c).FillWidth().Gap(sp1).Height(rowMarkLineH).AlignItems(ui.Center).Children(func() {
 									meta := metaColor(fg, th, index == sel)
 									if index < 9 {
-										ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth)
+										ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth())
 									}
 									ui.Text(c, row.Tag).FontSize(fsTiny).TextColor(meta)
 									if row.GroupName != "" {

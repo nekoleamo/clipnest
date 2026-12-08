@@ -214,26 +214,46 @@ func setUpdatedAt(t *testing.T, a *App, id int64, at time.Time) {
 	}
 }
 
-// TestSlotBadgeStaysOnOneLine 「⌘1」角标要在同一行里显示完整。
-// 之前给了 12pt 固定宽度，⌘ 与数字会被折成两行（截图里看得很明显）。
+// TestSlotBadgeStaysOnOneLine 「⌘1」/「Ctrl+1」角标要在同一行里显示完整。
+// 之前给了 12pt 固定宽度，⌘ 与数字会被折成两行（截图里看得很明显）；
+// 宽度只按 macOS 的「⌘1」算也不行——Windows 的「Ctrl+1」要 30pt 以上才不折行。
 func TestSlotBadgeStaysOnOneLine(t *testing.T) {
 	a := newTestApp(t)
 	for i := 0; i < 3; i++ {
 		record(t, a, "条目 "+itoa64(int64(i)))
 	}
-	tester := ui.NewTester(a.PanelView, 720, 560)
-	tester.Frame()
-	tester.Frame()
+	// 720 走两行式（view.go 的第二行角标），540 走 compactRows 单行式：两处都改过宽度，都要测
+	for _, w := range []int{720, 540} {
+		tester := ui.NewTester(a.PanelView, w, 560)
+		tester.Frame()
+		tester.Frame()
 
-	rect, ok := tester.Find(Slot(0))
+		rect, ok := tester.Find(Slot(0))
+		if !ok {
+			t.Fatalf("%d 宽：没渲染出角标 %q", w, Slot(0))
+		}
+		// 单行高度：10pt 字 + 行高不会超过 16pt；折成两行会翻倍
+		if rect.H > 16 {
+			t.Fatalf("%d 宽：角标 %q 折行了：高 %.0f", w, Slot(0), rect.H)
+		}
+		// ui.Text 的 Width(n) 会把盒子宽度钉成 n，所以这里能真的验到 view.go 传的宽度
+		if rect.W != slotWidth() {
+			t.Fatalf("%d 宽：角标实际宽 %.0f，与 slotWidth()=%.0f 不一致（是不是又退回硬编码了）", w, rect.W, slotWidth())
+		}
+	}
+
+	// 非 darwin 的「Ctrl+1」比「⌘1」宽得多：22 会折两行，所以单独渲染一次把宽度钉住
+	vt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Children(func() {
+			ui.Text(c, "Ctrl+1").FontSize(fsTiny).Width(slotWidthFor("Ctrl+1"))
+		})
+	}, 160, 60)
+	vt.Frame()
+	r2, ok := vt.Find("Ctrl+1")
 	if !ok {
-		t.Fatalf("没渲染出角标 %q", Slot(0))
+		t.Fatal("没渲染出「Ctrl+1」角标")
 	}
-	// 单行高度：10pt 字 + 行高不会超过 16pt；折成两行会翻倍
-	if rect.H > 16 {
-		t.Fatalf("角标 %q 折行了：高 %.0f", Slot(0), rect.H)
-	}
-	if rect.W < 12 {
-		t.Fatalf("角标宽度不够放「⌘1」：%.0f", rect.W)
+	if r2.H > 16 {
+		t.Fatalf("「Ctrl+1」角标折行了：高 %.0f（slotWidthFor 给的宽度不够）", r2.H)
 	}
 }

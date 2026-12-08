@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"clipnest/internal/db"
@@ -307,12 +308,23 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 	return report, nil
 }
 
+// clipForLog 把外部可控的字符串截短再进日志。
+//
+// remote.Content 来自对端增量包（包上限 64MB），%q 会把整串打出来：
+// 一个塞了大 content 的包就能写出几十 MB 的单行日志，把轮转里的历史冲掉。
+func clipForLog(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return fmt.Sprintf("%s…（共 %d 字节）", s[:max], len(s))
+}
+
 func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	// 图片条目的 content 必须是合法哈希：它会拿来拼本地图片路径与远端 blob 路径。
 	// 对端/备份带来的 `../../x` 在这里就挡掉，别等落库之后到处再防。
 	if remote.Kind == string(model.KindImage) {
 		if _, ok := paths.ImageHashOf(remote.Content); !ok {
-			Logf("SYNC merge skip bad image content %q", remote.Content)
+			Logf("SYNC merge skip bad image content %q", clipForLog(remote.Content, 64))
 			return mergedSkipped, nil
 		}
 	}

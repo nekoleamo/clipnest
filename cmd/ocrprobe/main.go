@@ -54,6 +54,10 @@ func batch(dir string) {
 	)
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			if path == dir {
+				// 根目录本身就打不开（路径写错/没权限）：交回外层 log.Fatal，别报成「没有 png/jpg」
+				return err
+			}
 			fmt.Printf("⚠️ 跳过 %s：%v\n", path, err)
 			return nil // 单个子目录出错别把整轮验收打断
 		}

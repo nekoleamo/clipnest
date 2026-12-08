@@ -325,6 +325,9 @@ func (t *WebDavTransport) Put(name string, data []byte) error {
 
 // Remove 删远端一个文件；不存在不算错。
 func (t *WebDavTransport) Remove(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
 	resp, err := t.do("DELETE", t.base+"/"+name, nil)
 	if err != nil {
 		return fmt.Errorf("DELETE %s 失败：%w", name, err)
