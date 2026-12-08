@@ -44,24 +44,33 @@ func endpoints(b Backend) []Endpoint {
 	return out
 }
 
-// stripUserinfo 把地址里的 userinfo（`user:pass@`）剥掉，顺手把凭据取出来。
-//
-// 解析失败时**退化成字符串裁剪**而不是原样返回：这个函数唯一的职责就是别让口令漏出去，
-// 「解析不了就当没事」正是 fail-open——地址里多一个空格会让 url.Parse 失败，口令照样被打印。
 // redactedURLPlaceholder 是「判不出口令边界」时的替代串：宁可少一行诊断信息，
 // 也不能把可能含口令的原文返回出去。
 const redactedURLPlaceholder = "<地址含口令，已隐去>"
 
-// certain 为 false 表示「看得出有 `@`，但判不准它是不是 userinfo」：
-// 口令里带 `/`（base64 类口令常有）、或者写成了 `https://nas/dav@2` 这种路径里带 `@`
-// 的正常地址，两种情况从字符串上分不开。此时 clean 是占位串，**不能**当可信地址用。
+// stripUserinfo 把地址里的 userinfo（`user:pass@`）剥掉，顺手把凭据取出来。
+//
+// 解析失败时**退化成字符串裁剪**而不是原样返回：这个函数唯一的职责就是别让口令漏出去，
+// 「解析不了就当没事」正是 fail-open——地址里多一个空格会让 url.Parse 失败，口令照样被打印。
+// 注意 fail-closed 的判断**不看 err**：无协议头的写法会被解析成 opaque URL（err == nil），
+// 同样是判不准的情况。
+//
+// certain 为 false 表示「看得出有 `@`，但判不准它是不是 userinfo」（例如口令里带 `/`
+// 的无协议写法）：此时 clean 是占位串，**不能**当可信地址用。
 func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 	s := strings.TrimSpace(raw)
-	if u, err := url.Parse(s); err == nil && u.User != nil {
+	u, err := url.Parse(s)
+	if err == nil && u.User != nil {
 		user = u.User.Username()
 		password, _ = u.User.Password()
 		u.User = nil
 		return u.String(), user, password, true
+	}
+	if err == nil && u.Host != "" {
+		// 解析成功、host 合法、u.User == nil：按 RFC，这时 `@` 只可能落在 path 里
+		// （`https://nas:5005/dav/files/me@corp.com`，Nextcloud 邮箱用户名端点很常见）。
+		// 结构上不可能有口令，别把它当「判不准」拒掉。
+		return raw, "", "", true
 	}
 	// 手工裁剪：userinfo 只可能在 authority 区（第一个 `/` 之前），以**最后一个** `@` 结尾
 	// （口令里允许有 `@`）。没有 `://` 的写法（`user:pass@nas:5005/dav`）也一并处理。

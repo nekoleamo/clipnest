@@ -782,6 +782,28 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 	}
 }
 
+// TestHostWithAtInPathBuilds 解析成功、host 合法、没有 userinfo 时，`@` 只可能在 path 里
+// （Nextcloud 的 /remote.php/dav/files/me@corp.com 很常见）：这种地址不能被当成「判不准口令」拒掉，
+// 否则那个配置的同步直接起不来，而报错里还看不出是哪条地址。
+func TestHostWithAtInPathBuilds(t *testing.T) {
+	for _, raw := range []string{
+		"https://nas:5005/dav/files/me@corp.com",
+		"https://cloud.example.com/remote.php/dav/files/me@corp.com",
+	} {
+		tr, err := NewWebDavTransport(raw, "clipnest", "", "", false)
+		if err != nil {
+			t.Fatalf("%s 里没有口令，不该被拒：%v", raw, err)
+		}
+		if want := strings.TrimRight(raw, "/") + "/clipnest"; tr.base != want {
+			t.Fatalf("base 被改坏了：%q，应当 %q", tr.base, want)
+		}
+		// 日志侧也不必遮蔽：这个地址里结构上不可能有口令
+		if got := redactURL(raw); got != raw {
+			t.Fatalf("没有口令的地址不该被换成占位串：%q", got)
+		}
+	}
+}
+
 // TestLogRemoteOnceListsNewest 远端清单只列**最新**的 20 个（升序 → 取尾部），
 // 且每个名字都要削长度（对端可控的超长 href 不能撑爆这一行）。
 func TestLogRemoteOnceListsNewest(t *testing.T) {
