@@ -95,3 +95,25 @@ func TestDefaultUpdateSourceIsGitee(t *testing.T) {
 		t.Fatalf("不认识的源应当回落到 gitee，实际 %q", got)
 	}
 }
+
+// TestSaveKeepsDirPrivate 设置目录与数据根同一口径（0700）：里面有敏感应用白名单等设置，
+// 升级前建的 0755 目录也要在保存时收紧。
+func TestSaveKeepsDirPrivate(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Default(), paths.FromRoot(root)); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("设置目录权限 %o，应当 0700", perm)
+	}
+}

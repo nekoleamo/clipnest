@@ -223,9 +223,10 @@ func SaveConfig(c Config, p paths.Paths) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.Root(), 0o755); err != nil {
+	if err := os.MkdirAll(p.Root(), paths.DirMode); err != nil {
 		return err
 	}
+	_ = os.Chmod(p.Root(), paths.DirMode) // 升级前建的 0755 数据根也收紧
 	tmp := p.SyncConfig() + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err

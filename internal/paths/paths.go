@@ -81,8 +81,12 @@ func (p Paths) ImageThumbnail(hash string) string {
 	return filepath.Join(p.ImagesDir(), "thumbnails", shard(hash), imageName(hash))
 }
 
-// DirMode 是数据目录权限：0700。里面是整份剪贴板历史（库、图片原图、备份、日志），
-// 同机别的账号不该进得来；即使更里层的文件还是旧权限，少了这个 x 位也就读不到了。
+// DirMode 是数据目录权限：0700，**数据根权限的唯一口径**。
+//
+// 里面是整份剪贴板历史（库、图片原图、备份、日志），同机别的账号不该进得来；
+// 即使更里层的文件还是旧权限，少了这个 x 位也就读不到了。
+// 凡是建数据目录的地方（Ensure / EnsureImageDirs / settings / sync.SaveConfig / logfile）
+// 都引这个常量，别再各写一个 0o755。
 const DirMode os.FileMode = 0o700
 
 // Ensure 建好全部目录（幂等），并把升级前留下的 0755 目录收紧。

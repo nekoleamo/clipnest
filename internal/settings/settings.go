@@ -141,9 +141,10 @@ func Save(s Settings, p paths.Paths) error {
 // writeAtomic 先写临时文件再改名，避免半截文件。
 func writeAtomic(path string, data []byte) error {
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, paths.DirMode); err != nil {
 			return err
 		}
+		_ = os.Chmod(dir, paths.DirMode) // 升级前建的 0755 也收紧
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {

@@ -955,3 +955,25 @@ func TestLocalTransportRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("根目录外的文件被动了：%v", err)
 	}
 }
+
+// TestSaveConfigKeepsRootPrivate 数据根由 sync 先建出来时（cmd 工具、还没开库）也要 0700。
+func TestSaveConfigKeepsRootPrivate(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := DefaultConfig()
+	if err := SaveConfig(c, paths.FromRoot(root)); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("数据根权限 %o，应当 0700", perm)
+	}
+}

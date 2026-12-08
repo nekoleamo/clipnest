@@ -90,7 +90,14 @@ func TestClipKeepsValidUTF8(t *testing.T) {
 // TestLogFileIsPrivate 日志 0600：里面有主机名、共享路径、设备名与用户文本，
 // 不该让本机别的账号读到；已存在的 0644 文件要在打开时收紧，轮转出来的 .1 同理。
 func TestLogFileIsPrivate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "app.log")
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "app.log")
 	// 先造一个 0644 的老文件（模拟已装机的日志）
 	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -119,6 +126,14 @@ func TestLogFileIsPrivate(t *testing.T) {
 	}
 	if perm := st.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("日志权限 %o，应当 0600", perm)
+	}
+	// 日志所在目录与数据根同一口径：升级前建的 0755 也要收紧
+	di, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := di.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("日志目录权限 %o，应当 0700", perm)
 	}
 
 	if fi, err := os.Stat(path + ".1"); err != nil {
