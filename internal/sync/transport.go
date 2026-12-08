@@ -55,12 +55,25 @@ func (t *LocalTransport) List() ([]string, error) {
 // 防御纵深：BlobPath 已经只放合法哈希，但包名、清理逻辑等还有别的入口，
 // 这里再收一道，`../`、绝对路径、反斜杠一律不认。
 func (t *LocalTransport) resolve(name string) (string, error) {
-	if name == "" || strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
-		return "", fmt.Errorf("非法的同步文件名：%q", name)
+	if err := checkName(name); err != nil {
+		return "", err
 	}
 	full := filepath.Join(t.root, name)
 	if !strings.HasPrefix(full, filepath.Clean(t.root)+string(filepath.Separator)) {
-		return "", fmt.Errorf("同步文件名跳出了目录：%q", name)
+		return "", fmt.Errorf("同步文件名跳出了目录：%q", clipForLog(name, 64))
+	}
+	// 真实路径再收一道：根目录里若已有指向外部的符号链接（别的程序建的、或换过的挂载盘），
+	// Join 之后的路径会跟着它跑出去，上面的 `..` 校验完全绕得开。
+	cur := filepath.Clean(t.root)
+	for _, seg := range strings.Split(name, "/") {
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			break // 这一层还不存在（Put 首次写）：后面的段更不会存在
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("同步路径里有符号链接，拒绝跟随：%q", clipForLog(name, 64))
+		}
 	}
 	return full, nil
 }
@@ -248,10 +261,30 @@ func extractHrefs(xml string) []string {
 
 // checkName 拒绝会改变远端路径的名字（`../`、绝对路径、反斜杠）。
 func checkName(name string) error {
-	if name == "" || strings.Contains(name, "..") || strings.HasPrefix(name, "/") || strings.ContainsRune(name, '\\') {
-		return fmt.Errorf("非法的同步文件名：%q", name)
+	if name == "" || len(name) > 512 || strings.HasPrefix(name, "/") {
+		return errBadSyncName(name)
+	}
+	// 白名单而不是黑名单：`%2e%2e%2f` 这类编码形式不少 WebDAV 服务端会先解码再归一化，
+	// 黑名单挡不住；`% ? # 空格 反斜杠 控制字符` 一律不认。每段也不能以点开头（`.`/`..`/隐藏文件）。
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return errBadSyncName(name)
+		}
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+				c == '_', c == '-', c == '.':
+			default:
+				return errBadSyncName(name)
+			}
+		}
 	}
 	return nil
+}
+
+func errBadSyncName(name string) error {
+	return fmt.Errorf("非法的同步文件名：%q", clipForLog(name, 64))
 }
 
 // Get 读远端一个文件。

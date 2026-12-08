@@ -588,10 +588,95 @@ func TestPathTraversalIsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Inserted != 0 || report.Skipped != 1 {
-		t.Fatalf("恶意条目应当被跳过：%+v", report)
+	if report.Inserted != 0 || report.Rejected != 1 {
+		t.Fatalf("恶意条目应当被拒（Rejected=1）：%+v", report)
 	}
-	if n, _ := db.Count(dbB); n != 0 {
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("恶意条目进库了：%d", n)
+	}
+
+	// 3) kind 由对端控制：大小写/空白变体不能绕过图片校验，也不能以脏值落库
+	for _, kind := range []string{"Image", "image ", "IMAGE\n", "bogus"} {
+		item := SyncItem{
+			ContentHash: model.ContentHash(model.KindImage, "../../etc/passwd"),
+			Kind:        kind,
+			Content:     "../../etc/passwd.png",
+			UseCount:    1,
+			CreatedAt:   model.Now(),
+			UpdatedAt:   model.Now(),
+		}
+		rep, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &item}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Rejected != 1 || rep.Inserted != 0 {
+			t.Fatalf("kind=%q 应当被枚举白名单拒掉：%+v", kind, rep)
+		}
+	}
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
+		t.Fatalf("脏 kind 的条目进库了：%d", n)
+	}
+}
+
+// TestRedactURLHidesCredentials 打日志/上界面的地址不能带口令：
+// WebDAV 允许 https://user:pass@nas/dav，原样进 clipnest.log 等于口令明文落盘。
+func TestRedactURLHidesCredentials(t *testing.T) {
+	got := redactURL("https://user:s3cret@nas.local:5005/dav")
+	if strings.Contains(got, "s3cret") || strings.Contains(got, "user") {
+		t.Fatalf("地址里的 userinfo 没剥干净：%q", got)
+	}
+	if !strings.HasPrefix(got, "https://nas.local:5005/dav") {
+		t.Fatalf("剥 userinfo 把地址改坏了：%q", got)
+	}
+	// 不带 userinfo 的原样返回
+	if got := redactURL("http://192.168.1.5:5005/dav"); got != "http://192.168.1.5:5005/dav" {
+		t.Fatalf("普通地址不该被改：%q", got)
+	}
+}
+
+// TestClipForLogTruncates 外部可控字符串进日志前要截断（包上限 64MB）。
+func TestClipForLogTruncates(t *testing.T) {
+	long := strings.Repeat("a", 4096)
+	got := clipForLog(long, 64)
+	if len(got) > 128 || !strings.Contains(got, "4096") {
+		t.Fatalf("长串没截断/没带总长：%q", got)
+	}
+	if clipForLog("short", 64) != "short" {
+		t.Fatal("短串不该被改")
+	}
+}
+
+// TestLocalTransportRejectsSymlinkEscape 根目录里的符号链接不能变成逃逸通道。
+func TestLocalTransportRejectsSymlinkEscape(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "remote")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{root, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.json"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Skipf("这个平台建不了符号链接：%v", err)
+	}
+	tr := NewLocalTransport(root)
+	if _, err := tr.Get("link/secret.json"); err == nil {
+		t.Fatal("Get 跟着符号链接读到根目录外了")
+	}
+	if err := tr.Put("link/new.json", []byte("x")); err == nil {
+		t.Fatal("Put 跟着符号链接写到根目录外了")
+	}
+	if err := tr.Remove("link/secret.json"); err == nil {
+		t.Fatal("Remove 跟着符号链接删到根目录外了")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "secret.json")); err != nil {
+		t.Fatalf("根目录外的文件被动了：%v", err)
 	}
 }

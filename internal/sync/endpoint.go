@@ -43,6 +43,19 @@ func endpoints(b Backend) []Endpoint {
 	return out
 }
 
+// redactURL 把地址里的 userinfo（口令）剥掉再打日志/上界面。
+//
+// WebDAV 地址允许写成 https://user:pass@nas:5005/dav：原样写进 clipnest.log
+// 就是口令长期明文落盘，而排查习惯恰恰是「把 clipnest.log 发给开发者」。
+func redactURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
+}
+
 // hostPort 从 URL 取可拨号地址（补默认端口）。
 func hostPort(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -128,7 +141,7 @@ func ResolveEndpoint(b Backend, probe time.Duration) (Endpoint, error) {
 
 	for _, cand := range candidates {
 		if err := probeAddr(cand.URL, probe); err != nil {
-			Logf("SYNC endpoint down: %s（%v）", cand.URL, err)
+			Logf("SYNC endpoint down: %s（%v）", redactURL(cand.URL), err)
 			continue
 		}
 		endpointMu.Lock()
@@ -137,7 +150,7 @@ func ResolveEndpoint(b Backend, probe time.Duration) (Endpoint, error) {
 		return cand, nil
 	}
 	return Endpoint{}, fmt.Errorf("%s 和 %s 都连不上（局域网与 Tailscale 都不通）",
-		candidates[0].URL, candidates[1].URL)
+		redactURL(candidates[0].URL), redactURL(candidates[1].URL))
 }
 
 // ForgetEndpoint 在同步失败时清掉缓存，下一轮重新探测。

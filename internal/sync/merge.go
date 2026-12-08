@@ -75,6 +75,9 @@ type ApplyReport struct {
 	Updated  int
 	Skipped  int
 	Deleted  int
+	// Rejected 是被入口闸门拒掉的条目（kind 不认识、图片 content 不是哈希）：
+	// 与 Skipped 分开，否则「同步没报错但图片没了」这种会看不出来
+	Rejected int
 	// 片段单独计数（它们与条目是两套东西，混在一起看不清到底动了什么）
 	SnippetsInserted int
 	SnippetsUpdated  int
@@ -94,6 +97,7 @@ func (r *ApplyReport) merge(other ApplyReport) {
 	r.Updated += other.Updated
 	r.Skipped += other.Skipped
 	r.Deleted += other.Deleted
+	r.Rejected += other.Rejected
 }
 
 // SyncReport 是一轮同步的结果。
@@ -173,6 +177,7 @@ const (
 	mergedInserted mergedResult = iota
 	mergedUpdated
 	mergedSkipped
+	mergedRejected // 入口闸门拒掉（不是「本地这份不旧」那种正常跳过）
 )
 
 // ExportSnippets 导出「自 since 之后变化」的片段（含墓碑）；since 为 nil 表示全量。
@@ -285,6 +290,8 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 				report.Inserted++
 			case merged == mergedUpdated:
 				report.Updated++
+			case merged == mergedRejected:
+				report.Rejected++
 			default:
 				report.Skipped++
 			}
@@ -320,12 +327,19 @@ func clipForLog(s string, max int) string {
 }
 
 func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
+	// Kind 完全由对端控制：先按枚举白名单归一化，`"Image"`、`"image\n"` 这种
+	// 既不能绕过下面的图片校验，也不会以脏值落库（否则显示/派生逻辑会二次踩雷）。
+	kind, ok := model.ParseKind(remote.Kind)
+	if !ok {
+		Logf("SYNC merge reject unknown kind %q", clipForLog(remote.Kind, 32))
+		return mergedRejected, nil
+	}
 	// 图片条目的 content 必须是合法哈希：它会拿来拼本地图片路径与远端 blob 路径。
 	// 对端/备份带来的 `../../x` 在这里就挡掉，别等落库之后到处再防。
-	if remote.Kind == string(model.KindImage) {
+	if kind == model.KindImage {
 		if _, ok := paths.ImageHashOf(remote.Content); !ok {
-			Logf("SYNC merge skip bad image content %q", clipForLog(remote.Content, 64))
-			return mergedSkipped, nil
+			Logf("SYNC merge reject bad image content %q", clipForLog(remote.Content, 64))
+			return mergedRejected, nil
 		}
 	}
 	// 本地已经删了（墓碑更新的那条）：不要再被旧数据复活。
@@ -358,11 +372,11 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at, meta_at,
 				content_head, content_len)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			remote.ContentHash, remote.Kind, remote.Content, remote.FileTypes, remote.Width,
+			remote.ContentHash, string(kind), remote.Content, remote.FileTypes, remote.Width,
 			remote.Height, remote.UseCount, boolInt(remote.Pinned), boolInt(remote.Favorite),
 			remote.Note, groupID, boolInt(remote.Sensitive), remote.CreatedAt, remote.UpdatedAt,
 			freshAt(remote.UpdatedAt, remote.MetaAt),
-			db.HeadOf(remote.Kind, remote.Content), db.RuneLen(remote.Content)); err != nil {
+			db.HeadOf(string(kind), remote.Content), db.RuneLen(remote.Content)); err != nil {
 			return mergedSkipped, err
 		}
 		return mergedInserted, nil
@@ -389,10 +403,10 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 			use_count = ?, pinned = ?, favorite = ?, note = ?, group_id = ?, sensitive = ?,
 			updated_at = ?, meta_at = ?, content_head = ?, content_len = ?
 		WHERE id = ?`,
-		remote.Kind, remote.Content, remote.FileTypes, remote.Width, remote.Height, uses,
+		string(kind), remote.Content, remote.FileTypes, remote.Width, remote.Height, uses,
 		boolInt(remote.Pinned), boolInt(remote.Favorite), remote.Note, groupID,
 		boolInt(remote.Sensitive), remote.UpdatedAt, freshAt(remote.UpdatedAt, remote.MetaAt),
-		db.HeadOf(remote.Kind, remote.Content), db.RuneLen(remote.Content), localID); err != nil {
+		db.HeadOf(string(kind), remote.Content), db.RuneLen(remote.Content), localID); err != nil {
 		return mergedSkipped, err
 	}
 	return mergedUpdated, nil

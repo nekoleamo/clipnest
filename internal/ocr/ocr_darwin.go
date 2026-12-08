@@ -254,38 +254,34 @@ func loadVision() (*visionObjC, error) {
 		return nil, fmt.Errorf("Vision 里的类取不到（VNRecognizeTextRequest/VNImageRequestHandler）")
 	}
 
-	v.selAlloc = sel("alloc")
-	v.selInit = sel("init")
-	v.selRelease = sel("release")
-	v.selPerform = sel("performRequests:error:")
-	v.selResults = sel("results")
-	v.selCount = sel("count")
-	v.selObjectAt = sel("objectAtIndex:")
-	v.selTopCandidates = sel("topCandidates:")
-	v.selStr = sel("string")
-	v.selGetCString = sel("getCString:maxLength:encoding:")
-	v.selLevel = sel("setRecognitionLevel:")
-	v.selLangFix = sel("setUsesLanguageCorrection:")
-	v.selInitWithData = sel("initWithData:options:")
-	v.selInitWithBytes = sel("initWithBytes:length:")
-	v.selInitWithObjects = sel("initWithObjects:count:")
-	v.selInitWithUTF8 = sel("initWithUTF8String:")
-	v.selSetLanguages = sel("setRecognitionLanguages:")
-
-	// 漏绑一个 selector 就是 objc_msgSend(…, 0)：直接打到地址 0 崩进程。
-	// 这里一次问清楚，缺哪个就带着名字报错，别等真实识别时才崩。
-	for name, s := range map[string]uintptr{
-		"alloc": v.selAlloc, "init": v.selInit, "release": v.selRelease,
-		"performRequests:error:": v.selPerform, "results": v.selResults, "count": v.selCount,
-		"objectAtIndex:": v.selObjectAt, "topCandidates:": v.selTopCandidates, "string": v.selStr,
-		"getCString:maxLength:encoding:": v.selGetCString,
-		"setRecognitionLevel:":           v.selLevel, "setUsesLanguageCorrection:": v.selLangFix,
-		"initWithData:options:": v.selInitWithData, "initWithBytes:length:": v.selInitWithBytes,
-		"initWithObjects:count:": v.selInitWithObjects, "initWithUTF8String:": v.selInitWithUTF8,
-		"setRecognitionLanguages:": v.selSetLanguages,
+	// 每个 selector 只在这一张表里注册一次，注册即校验：漏绑（值为 0）时
+	// objc_msgSend 会直接打到地址 0 崩进程（AGENTS 第 33 条），所以没绑上就地报错。
+	// 用「名字 → 字段指针」的单一来源，避免出现「加了字段却忘了进校验表」这种漏洞。
+	for _, s := range []struct {
+		name string
+		ptr  *uintptr
+	}{
+		{"alloc", &v.selAlloc},
+		{"init", &v.selInit},
+		{"release", &v.selRelease},
+		{"performRequests:error:", &v.selPerform},
+		{"results", &v.selResults},
+		{"count", &v.selCount},
+		{"objectAtIndex:", &v.selObjectAt},
+		{"topCandidates:", &v.selTopCandidates},
+		{"string", &v.selStr},
+		{"getCString:maxLength:encoding:", &v.selGetCString},
+		{"setRecognitionLevel:", &v.selLevel},
+		{"setUsesLanguageCorrection:", &v.selLangFix},
+		{"initWithData:options:", &v.selInitWithData},
+		{"initWithBytes:length:", &v.selInitWithBytes},
+		{"initWithObjects:count:", &v.selInitWithObjects},
+		{"initWithUTF8String:", &v.selInitWithUTF8},
+		{"setRecognitionLanguages:", &v.selSetLanguages},
 	} {
-		if s == 0 {
-			return nil, fmt.Errorf("Vision 初始化失败：selector %q 没绑上", name)
+		*s.ptr = sel(s.name)
+		if *s.ptr == 0 {
+			return nil, fmt.Errorf("Vision 初始化失败：selector %q 没绑上", s.name)
 		}
 	}
 	return v, nil
