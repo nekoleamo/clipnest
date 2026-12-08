@@ -763,10 +763,14 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 		// 无协议头的粘贴写法同样会被解析成 opaque URL（err == nil、u.User == nil）：
 		// fail-closed 分支不能只看 err（这条是上一版漏掉的）
 		"alice:abcd/efgh=@nas.local:5005/dav",
+		// 口令同时含 `@` 与 `/`：Go 会把 userinfo 截成 `alice:p`、残余 `ss/w@rd@nas` 当 host+path，
+		// 这条曾被判成「解析成功 + 有 userinfo」直接放行，口令尾巴照样进 base 与日志
+		"https://alice:p@ss/w@rd@nas:5005/dav",
 	} {
 		got := redactURL(bad)
-		if strings.Contains(got, "abcd") || strings.Contains(got, "efgh") || got == bad {
-			t.Fatalf("带 / 的口令被原样返回（fail-open）：%q", got)
+		if strings.Contains(got, "abcd") || strings.Contains(got, "efgh") ||
+			strings.Contains(got, "p@ss") || strings.Contains(got, "w@rd") || got == bad {
+			t.Fatalf("口令被原样返回（fail-open）：%q", got)
 		}
 		if got != redactedURLPlaceholder {
 			t.Fatalf("判不出边界时应当返回占位串，实际 %q", got)
@@ -776,9 +780,24 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 		if err == nil {
 			t.Fatalf("判不准口令边界的地址应当被拒：base=%q", tr.base)
 		}
-		if strings.Contains(err.Error(), "efgh") || strings.Contains(err.Error(), "abcd") {
+		if strings.Contains(err.Error(), "efgh") || strings.Contains(err.Error(), "abcd") ||
+			strings.Contains(err.Error(), "w@rd") || strings.Contains(err.Error(), "p@ss") {
 			t.Fatalf("配置错误里漏了口令：%v", err)
 		}
+	}
+}
+
+// TestNormalUserinfoStillBuilds 正常写法（userinfo + 干净的 path）不能被上面的歧义判定误杀。
+func TestNormalUserinfoStillBuilds(t *testing.T) {
+	tr, err := NewWebDavTransport("https://alice:pw@nas:5005/dav", "clipnest", "", "", false)
+	if err != nil {
+		t.Fatalf("正常的 userinfo 写法不该被拒：%v", err)
+	}
+	if tr.base != "https://nas:5005/dav/clipnest" {
+		t.Fatalf("base 不对：%q", tr.base)
+	}
+	if tr.user != "alice" || tr.password != "pw" {
+		t.Fatalf("userinfo 没转成 BasicAuth：%q/%q", tr.user, tr.password)
 	}
 }
 

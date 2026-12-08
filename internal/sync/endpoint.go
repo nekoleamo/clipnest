@@ -61,6 +61,14 @@ func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 	s := strings.TrimSpace(raw)
 	u, err := url.Parse(s)
 	if err == nil && u.User != nil {
+		// 口令里同时含 `@` 与 `/` 时（`https://alice:p@ss/w@rd@nas:5005/dav`），Go 按第一个 `/`
+		// 把 authority 截断：userinfo 被切成 `alice:p`、残余 `ss` 变成 host，口令尾巴就跟着
+		// base 与日志出去了。userinfo 与 path/query/fragment 同时出现 `@` 说明边界可疑，fail-closed。
+		// （用 EscapedPath：路径里编码过的 `%40` 不算。）
+		if strings.ContainsRune(u.EscapedPath(), '@') || strings.ContainsRune(u.RawQuery, '@') ||
+			strings.ContainsRune(u.Fragment, '@') {
+			return redactedURLPlaceholder, "", "", false
+		}
 		user = u.User.Username()
 		password, _ = u.User.Password()
 		u.User = nil
