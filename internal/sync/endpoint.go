@@ -52,14 +52,16 @@ func endpoints(b Backend) []Endpoint {
 // 也不能把可能含口令的原文返回出去。
 const redactedURLPlaceholder = "<地址含口令，已隐去>"
 
-func stripUserinfo(raw string) (clean, user, password string) {
+// certain 为 false 表示「看得出有 `@`，但判不准它是不是 userinfo」：
+// 口令里带 `/`（base64 类口令常有）、或者写成了 `https://nas/dav@2` 这种路径里带 `@`
+// 的正常地址，两种情况从字符串上分不开。此时 clean 是占位串，**不能**当可信地址用。
+func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 	s := strings.TrimSpace(raw)
-	u, err := url.Parse(s)
-	if err == nil && u.User != nil {
+	if u, err := url.Parse(s); err == nil && u.User != nil {
 		user = u.User.Username()
 		password, _ = u.User.Password()
 		u.User = nil
-		return u.String(), user, password
+		return u.String(), user, password, true
 	}
 	// 手工裁剪：userinfo 只可能在 authority 区（第一个 `/` 之前），以**最后一个** `@` 结尾
 	// （口令里允许有 `@`）。没有 `://` 的写法（`user:pass@nas:5005/dav`）也一并处理。
@@ -72,15 +74,15 @@ func stripUserinfo(raw string) (clean, user, password string) {
 		end = start + j
 	}
 	if at := strings.LastIndexByte(s[:end], '@'); at >= start {
-		return s[:start] + s[at+1:], "", ""
+		return s[:start] + s[at+1:], "", "", true
 	}
-	// 解析失败 + authority 区找不到 `@` + 整串却有 `@`：口令里带 `/`
-	// （base64 类口令常带，`https://alice:abcd/efgh=@nas/dav`），边界判不出来。
-	// fail-closed：不返回原文。
-	if err != nil && strings.ContainsRune(s[start:], '@') {
-		return redactedURLPlaceholder, "", ""
+	// authority 区没找到 `@`，但整串还有：边界判不出来（见 certain 的说明）。
+	// 这里**不看 err**：`alice:abcd/efgh=@nas:5005/dav` 这种无协议写法会被解析成
+	// opaque URL（err == nil、u.User == nil），照样是判不准的情况。
+	if strings.ContainsRune(s[start:], '@') {
+		return redactedURLPlaceholder, "", "", false
 	}
-	return raw, "", ""
+	return raw, "", "", true
 }
 
 // redactURL 把地址里的 userinfo（口令）剥掉再打日志/上界面。
@@ -88,7 +90,7 @@ func stripUserinfo(raw string) (clean, user, password string) {
 // WebDAV 地址允许写成 https://user:pass@nas:5005/dav：原样写进 clipnest.log
 // 就是口令长期明文落盘，而排查习惯恰恰是「把 clipnest.log 发给开发者」。
 func redactURL(raw string) string {
-	clean, _, _ := stripUserinfo(raw)
+	clean, _, _, _ := stripUserinfo(raw)
 	return clean
 }
 

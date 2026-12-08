@@ -137,20 +137,23 @@ type WebDavTransport struct {
 // 必须显式禁代理：本机 HTTPS_PROXY 会把局域网 NAS 也送进代理，每个请求卡到超时。
 // 连接超时单独设短（3 秒）：出门在外局域网地址不可达时，快速失败才能尽快切到
 // Tailscale 备用地址（整体请求仍留 30 秒，慢的 PROPFIND 不受影响）。
-func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bool) *WebDavTransport {
+func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bool) (*WebDavTransport, error) {
 	// 口令写在地址里（https://user:pass@nas/dav）这种写法也认：取出来交给 SetBasicAuth，
 	// 再从 URL 上剥掉。**必须剥**：net/http 的错误是以 `*url.Error` 返回的，会把整条 URL
 	// （含口令）拼进 error 字符串，而这些 error 一律进 clipnest.log。
-	// stripUserinfo 解析失败也会做字符串裁剪，所以这里没有「解析不了就带着口令继续」的分支。
-	if clean, u, p := stripUserinfo(rawURL); clean != "" {
-		if user == "" {
-			user = u
-		}
-		if password == "" {
-			password = p
-		}
-		rawURL = clean
+	clean, u, p, certain := stripUserinfo(rawURL)
+	if !certain {
+		// 判不准口令边界：绝不能把原文拼进 t.base（那样每次 http 报错都会端出口令），
+		// 也不能把占位串当地址（同步会悄悄死掉）——直接报配置错误。
+		return nil, fmt.Errorf("地址里的口令段无法识别，请把用户名与口令分开填：%s", redactURL(rawURL))
 	}
+	if user == "" {
+		user = u
+	}
+	if password == "" {
+		password = p
+	}
+	rawURL = clean
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		Proxy:                 nil,
@@ -166,7 +169,7 @@ func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bo
 		user:     user,
 		password: password,
 		client:   &http.Client{Transport: transport, Timeout: 30 * time.Second},
-	}
+	}, nil
 }
 
 // maxRemoteBytes 是单个远端响应的读取上限（正常增量包几十 KB，图片原图最多几 MB）。
@@ -404,8 +407,12 @@ func OpenTransport(c Config) (Transport, Endpoint, error) {
 		if err != nil {
 			return nil, Endpoint{}, err
 		}
-		return NewWebDavTransport(ep.URL, c.Backend.RemoteDir, c.Backend.Username,
-			webdavPassword(c), c.Backend.InsecureTLS), ep, nil
+		tr, err := NewWebDavTransport(ep.URL, c.Backend.RemoteDir, c.Backend.Username,
+			webdavPassword(c), c.Backend.InsecureTLS)
+		if err != nil {
+			return nil, Endpoint{}, err
+		}
+		return tr, ep, nil
 	default:
 		return nil, Endpoint{}, errors.New("没有可用的同步方式")
 	}

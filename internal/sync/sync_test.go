@@ -660,7 +660,10 @@ func TestCredentialsNeverReachLogs(t *testing.T) {
 	}
 
 	// 传输层：URL 上的 userinfo 要转成 BasicAuth，且 base 里一点不留
-	tr := NewWebDavTransport("https://alice:"+secret+"@127.0.0.1:1/dav", "clipnest", "", "", false)
+	tr, err := NewWebDavTransport("https://alice:"+secret+"@127.0.0.1:1/dav", "clipnest", "", "", false)
+	if err != nil {
+		t.Fatalf("正常地址不该被拒：%v", err)
+	}
 	if strings.Contains(tr.base, secret) || strings.Contains(tr.base, "alice") {
 		t.Fatalf("transport.base 里还留着 userinfo：%q", tr.base)
 	}
@@ -746,25 +749,36 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 	if got := redactURL("alice:s3cret@nas:5005/dav"); strings.Contains(got, "s3cret") {
 		t.Fatalf("无协议地址漏了口令：%q", got)
 	}
-	tr := NewWebDavTransport(raw, "clipnest", "", "", false)
-	if strings.Contains(tr.base, "s3cret") {
+	tr, err := NewWebDavTransport(raw, "clipnest", "", "", false)
+	if err != nil && strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("配置错误里漏了口令：%v", err)
+	}
+	if tr != nil && strings.Contains(tr.base, "s3cret") {
 		t.Fatalf("解析失败时 transport.base 带着口令：%q", tr.base)
 	}
 
 	// 口令里带 `/`：边界判不出来时返回占位串，而不是原文（fail-closed）
-	slashy := "https://alice:abcd/efgh=@nas.local:5005/dav"
-	if _, err := url.Parse(slashy); err == nil {
-		t.Fatal("这个地址本来应该解析失败（用例前提变了）")
-	}
-	got := redactURL(slashy)
-	if strings.Contains(got, "abcd") || strings.Contains(got, "efgh") || got == slashy {
-		t.Fatalf("带 / 的口令被原样返回（fail-open）：%q", got)
-	}
-	if got != redactedURLPlaceholder {
-		t.Fatalf("判不出边界时应当返回占位串，实际 %q", got)
-	}
-	if tr := NewWebDavTransport(slashy, "clipnest", "", "", false); strings.Contains(tr.base, "efgh") {
-		t.Fatalf("transport.base 带着带 / 的口令：%q", tr.base)
+	for _, bad := range []string{
+		"https://alice:abcd/efgh=@nas.local:5005/dav",
+		// 无协议头的粘贴写法同样会被解析成 opaque URL（err == nil、u.User == nil）：
+		// fail-closed 分支不能只看 err（这条是上一版漏掉的）
+		"alice:abcd/efgh=@nas.local:5005/dav",
+	} {
+		got := redactURL(bad)
+		if strings.Contains(got, "abcd") || strings.Contains(got, "efgh") || got == bad {
+			t.Fatalf("带 / 的口令被原样返回（fail-open）：%q", got)
+		}
+		if got != redactedURLPlaceholder {
+			t.Fatalf("判不出边界时应当返回占位串，实际 %q", got)
+		}
+		// 传输层不能把判不准的地址拼进 base：直接报配置错误
+		tr, err := NewWebDavTransport(bad, "clipnest", "", "", false)
+		if err == nil {
+			t.Fatalf("判不准口令边界的地址应当被拒：base=%q", tr.base)
+		}
+		if strings.Contains(err.Error(), "efgh") || strings.Contains(err.Error(), "abcd") {
+			t.Fatalf("配置错误里漏了口令：%v", err)
+		}
 	}
 }
 
