@@ -127,13 +127,14 @@ func TestLogFileIsPrivate(t *testing.T) {
 	if perm := st.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("日志权限 %o，应当 0600", perm)
 	}
-	// 日志所在目录与数据根同一口径：升级前建的 0755 也要收紧
+	// 通用写入器只建目录、不改已存在目录的权限：这个 0755 目录是调用方的，
+	// 数据根的收紧由 paths.Ensure / DirMode 那条链路负责
 	di, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := di.Mode().Perm(); perm&0o077 != 0 {
-		t.Fatalf("日志目录权限 %o，应当 0700", perm)
+	if perm := di.Mode().Perm(); perm != 0o755 {
+		t.Fatalf("日志父目录被改成了 %o（应当保持调用方给的 0755）", perm)
 	}
 
 	if fi, err := os.Stat(path + ".1"); err != nil {
@@ -154,5 +155,26 @@ func TestLogFileIsPrivate(t *testing.T) {
 	}
 	if perm := old.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("轮转出来的 .1 权限 %o，应当 0600", perm)
+	}
+}
+
+// TestOpenDoesNotTouchExistingDir 指向共享目录（/tmp、用户选的导出目录）时，
+// 日志写入器不该静默改掉那个目录的权限。
+func TestOpenDoesNotTouchExistingDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(filepath.Join(dir, "clipnest.log"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o755 {
+		t.Fatalf("共享目录被改成了 %o", perm)
 	}
 }

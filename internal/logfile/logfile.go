@@ -25,11 +25,12 @@ type Writer struct {
 // Open 打开（或新建）path 的日志文件；已超过 max 就先轮转一次。
 func Open(path string, max int64) (*Writer, error) {
 	w := &Writer{path: path, max: max}
-	// 目录权限与数据根同一口径（0700）：日志里有主机名、共享路径与用户文本
+	// 只负责「目录不存在时建出来」（新建按 0700）。**不改已存在目录的权限**：
+	// 这是个通用写入器，调用方完全可能指向 /tmp 或用户选的导出目录，
+	// 那是别人的目录；数据根的收紧由 paths.Ensure / DirMode 那一条链路负责。
 	if err := os.MkdirAll(filepath.Dir(path), paths.DirMode); err != nil {
 		return nil, err
 	}
-	_ = os.Chmod(filepath.Dir(path), paths.DirMode)
 	if st, err := os.Stat(path); err == nil && st.Size() > max {
 		rotate(path)
 	}
