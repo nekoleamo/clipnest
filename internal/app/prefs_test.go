@@ -815,3 +815,26 @@ func TestSavePrefsRejectsAmbiguousURL(t *testing.T) {
 		t.Fatalf("落盘的地址不对：%q", c.Backend.URL)
 	}
 }
+
+// TestSavePrefsAllowsSavingWhenSyncDisabled 同步关着的时候不该被地址校验挡住：
+// 没有任何请求会发出去，也就没有口令面；否则老配置存了歧义地址的用户想「把同步关掉」
+// 都保存不了，只能先去清空地址框。
+func TestSavePrefsAllowsSavingWhenSyncDisabled(t *testing.T) {
+	a := newTestApp(t)
+	f := a.PrefsForm()
+	f.syncOn = false
+	f.backendKind = 1
+	f.remoteUser = "u"
+	f.remoteURL = "alice:abcd/efgh=@nas:5005/dav"
+	a.SavePrefs()
+	if f.status != "✅ 已保存" {
+		t.Fatalf("关掉同步后应当能保存：%q", f.status)
+	}
+	c := sync.LoadConfig(a.Paths)
+	if c.Enabled {
+		t.Fatal("落盘的配置应当是关闭态")
+	}
+	if c.Backend.URL != "alice:abcd/efgh=@nas:5005/dav" {
+		t.Fatalf("地址没按原样存下去：%q", c.Backend.URL)
+	}
+}

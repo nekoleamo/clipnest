@@ -154,7 +154,9 @@ func (c Config) Normalize() Config {
 // 这道判定以前只在每轮 OpenTransport 里发生：用户会在底栏看到 ❌ 却不知道该改哪个框。
 // 现在保存时（app.SavePrefs）与同步启动时（Ready）都先过一遍，错误里带「主地址 / 备用地址」标签。
 func (c Config) CheckURLs() error {
-	if c.Backend.Kind != BackendWebDav {
+	// 同步没启用时不发任何请求，也就没有口令面：不能因为地址判不准就挡住「保存」——
+	// 想把同步关掉的人反而存不了配置，只能先去清空地址框。
+	if !c.Enabled || c.Backend.Kind != BackendWebDav {
 		return nil
 	}
 	for _, it := range []struct{ label, raw string }{

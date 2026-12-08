@@ -822,6 +822,23 @@ func TestCheckURLsLabelsFieldAndHint(t *testing.T) {
 	if err := c.CheckURLs(); err == nil || !strings.Contains(err.Error(), "主地址") {
 		t.Fatalf("主地址判不准时要指出「主地址」：%v", err)
 	}
+
+	// 位置按「字符」数，不是字节：地址里的中文路径（/数据/、/共享/）很常见，
+	// 按字节报的话用户数过去对不上，这条提示就白给了
+	c.Backend.URL = "alice:abcd/数据=@nas:5005/dav"
+	err = c.CheckURLs()
+	if err == nil {
+		t.Fatal("这条地址应当判不准")
+	}
+	if !strings.Contains(err.Error(), "第 15 个字符") || !strings.Contains(err.Error(), "地址共 27 字符") {
+		t.Fatalf("定位提示按字节算了：%q", err.Error())
+	}
+
+	// 同步没启用时不该挡保存：没有请求就没有口令面
+	c.Enabled = false
+	if err := c.CheckURLs(); err != nil {
+		t.Fatalf("同步未启用时不该校验地址：%v", err)
+	}
 }
 
 // TestNormalUserinfoStillBuilds 正常写法（userinfo + 干净的 path）不能被上面的歧义判定误杀。
