@@ -257,7 +257,7 @@ func (a *App) searchField(c *ui.Context) ui.Element {
 			Placeholder("搜索剪贴板历史…").
 			FontSize(fsBody).
 			Height(hMD).
-			Padding(sp2, 0).
+			Padding(0, sp3). // 垂直 0、水平 12：文字、占位符与光标都从这条内边距之后开始
 			Radius(rField).
 			Grow(1).
 			Background(pal.field).
@@ -574,6 +574,9 @@ func (a *App) bindKeys(root ui.Element, c *ui.Context) {
 	}
 }
 
+// slotWidth 是「⌘1」角标的宽度：10pt 字下 ⌘ + 数字约 16pt，留一点余量。
+const slotWidth = 22
+
 // rowMarkLineH 是列表行第二行的固定高度：两行式靠它稳住行高（图标与 10pt 小字都放进这条线里）。
 const rowMarkLineH = 15
 
@@ -697,7 +700,8 @@ func (a *App) listView(c *ui.Context, l panelLayout) {
 								}
 								meta := metaColor(fg, th, index == sel)
 								if index < 9 {
-									ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(12)
+									// 宽度要放得下「⌘1」：定 12 时会在 ⌘ 与数字之间折行（实测）
+									ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth)
 								}
 								var sumEl ui.Element
 								sumEl = a.summaryText(c, row.Summary, q, fg, th).FontSize(fsCaption).TextColor(fg).Grow(1).Ellipsis("…").
@@ -746,7 +750,7 @@ func (a *App) listView(c *ui.Context, l panelLayout) {
 								ui.Row(c).FillWidth().Gap(sp1).Height(rowMarkLineH).AlignItems(ui.Center).Children(func() {
 									meta := metaColor(fg, th, index == sel)
 									if index < 9 {
-										ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(12)
+										ui.Text(c, Slot(index)).FontSize(fsTiny).TextColor(meta).Width(slotWidth)
 									}
 									ui.Text(c, row.Tag).FontSize(fsTiny).TextColor(meta)
 									if row.GroupName != "" {

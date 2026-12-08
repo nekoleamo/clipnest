@@ -213,3 +213,27 @@ func setUpdatedAt(t *testing.T, a *App, id int64, at time.Time) {
 		t.Fatal(err)
 	}
 }
+
+// TestSlotBadgeStaysOnOneLine 「⌘1」角标要在同一行里显示完整。
+// 之前给了 12pt 固定宽度，⌘ 与数字会被折成两行（截图里看得很明显）。
+func TestSlotBadgeStaysOnOneLine(t *testing.T) {
+	a := newTestApp(t)
+	for i := 0; i < 3; i++ {
+		record(t, a, "条目 "+itoa64(int64(i)))
+	}
+	tester := ui.NewTester(a.PanelView, 720, 560)
+	tester.Frame()
+	tester.Frame()
+
+	rect, ok := tester.Find(Slot(0))
+	if !ok {
+		t.Fatalf("没渲染出角标 %q", Slot(0))
+	}
+	// 单行高度：10pt 字 + 行高不会超过 16pt；折成两行会翻倍
+	if rect.H > 16 {
+		t.Fatalf("角标 %q 折行了：高 %.0f", Slot(0), rect.H)
+	}
+	if rect.W < 12 {
+		t.Fatalf("角标宽度不够放「⌘1」：%.0f", rect.W)
+	}
+}

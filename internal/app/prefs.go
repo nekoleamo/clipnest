@@ -250,6 +250,9 @@ func (a *App) prefsNav(c *ui.Context, f *prefsForm, th *ui.Theme, pal palette) {
 					}
 					f.tab = idx
 					f.scroll = ui.ScrollState{} // 换页回到顶部，别把上一页的滚动位置带过来
+					// 状态是在帧末改的，不主动要一帧的话窗口会停在旧页面上，
+					// 直到下一次鼠标移动/点击才刷新——看起来就是「切 tab 要等好几秒」。
+					a.invalidatePrefs()
 				})
 			})
 			item.Children(func() {
