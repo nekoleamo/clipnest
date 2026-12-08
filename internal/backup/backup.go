@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	clipdb "clipnest/internal/db"
+	"clipnest/internal/model"
 	"clipnest/internal/paths"
 )
 
@@ -343,6 +344,20 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 			report.Skipped++
 			continue
 		}
+		// 与同步合并入口同一套闸门：kind 不在枚举里、图片 content 不是合法哈希的条目
+		// 逐条跳过并计数。否则 kind 撞上 schema 的 CHECK 会让整个导入事务回滚——
+		// 一条脏数据废掉一次导入。
+		kind, kindOK := model.ParseKind(item.Kind)
+		if !kindOK {
+			report.Skipped++
+			continue
+		}
+		if kind == model.KindImage {
+			if _, ok := paths.ImageHashOf(item.Content); !ok {
+				report.Skipped++
+				continue
+			}
+		}
 		var groupID any
 		if item.GroupID != nil {
 			if mapped, ok := groupMap[*item.GroupID]; ok {
@@ -353,7 +368,7 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 				use_count, pinned, favorite, note, group_id, sensitive, created_at, updated_at,
 				content_head, content_len)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			item.ContentHash, item.Kind, item.Content, item.FileTypes, item.Width, item.Height,
+			item.ContentHash, string(kind), item.Content, item.FileTypes, item.Width, item.Height,
 			item.UseCount, boolToInt(item.Pinned), boolToInt(item.Favorite), item.Note, groupID,
 			boolToInt(item.Sensitive), item.CreatedAt, item.UpdatedAt,
 			clipdb.HeadOf(item.Kind, item.Content), clipdb.RuneLen(item.Content)); err != nil {

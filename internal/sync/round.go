@@ -254,7 +254,9 @@ var skipLogged sync.Map
 // 对端口令不对时这一包每 5 秒就会被重试一次；不节流的话日志两小时就能刷满 2MB
 // 把有用的记录轮转掉（实测一天几百条一样的「解密失败」）。
 func logSkipOnce(name, reason string) {
-	key := name + "|" + reason
+	// key 只用包名：调用方成功解析后会 `skipLogged.Delete(name)`，带上 reason 就永远删不掉
+	// （条目只增不减，而 name 是远端可控的）。
+	key := name
 	now := time.Now()
 	if last, ok := skipLogged.Load(key); ok {
 		if t, ok := last.(time.Time); ok && now.Sub(t) < 10*time.Minute {
@@ -271,12 +273,22 @@ var lastRemoteLog string
 // logRemoteOnce 远端包清单变了就记一行 —— 排查「两台没同步」时，
 // 一张文件清单就能看出对端到底有没有在写、写的是新格式还是旧格式。
 func logRemoteOnce(names []string) {
-	key := strings.Join(names, ",")
+	// 只打前 20 个：清单来自对端（PROPFIND 的 href，名字长度不受本机控制），
+	// 整份 join 进一行可能几十 MB，还会永久占住 lastRemoteLog。
+	shown := names
+	if len(shown) > 20 {
+		shown = shown[:20]
+	}
+	key := fmt.Sprintf("%d|%s", len(names), strings.Join(shown, ","))
 	if key == lastRemoteLog {
 		return
 	}
 	lastRemoteLog = key
-	Logf("SYNC remote %d 个包：%s", len(names), clipForLog(key, 512))
+	more := ""
+	if len(names) > len(shown) {
+		more = " …（清单只列前 20 个）"
+	}
+	Logf("SYNC remote %d 个包：%s%s", len(names), strings.Join(shown, ","), more)
 }
 
 // cleanupOwnPackages 删掉本机超过保留期的增量包。

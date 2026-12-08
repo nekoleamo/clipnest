@@ -50,25 +50,24 @@ func endpoints(b Backend) []Endpoint {
 // 「解析不了就当没事」正是 fail-open——地址里多一个空格会让 url.Parse 失败，口令照样被打印。
 func stripUserinfo(raw string) (clean, user, password string) {
 	s := strings.TrimSpace(raw)
-	if u, err := url.Parse(s); err == nil {
-		if u.User == nil {
-			return raw, "", ""
-		}
+	if u, err := url.Parse(s); err == nil && u.User != nil {
 		user = u.User.Username()
 		password, _ = u.User.Password()
 		u.User = nil
 		return u.String(), user, password
 	}
-	// 退化路径：`scheme://` 之后、第一个 `/` 之前出现 `@` 就把这一段整段砍掉
+	// 退化路径：完全不依赖解析。userinfo 只可能出现在第一个 `/` 之前，以**最后一个** `@`
+	// 结尾（口令里允许有 `@`）；没有 `://` 的写法（`user:pass@nas:5005/dav`）也一并处理。
+	start := 0
 	if i := strings.Index(s, "://"); i >= 0 {
-		rest := s[i+3:]
-		end := len(rest)
-		if j := strings.IndexByte(rest, '/'); j >= 0 {
-			end = j
-		}
-		if at := strings.IndexByte(rest[:end], '@'); at >= 0 {
-			return s[:i+3] + rest[at+1:], "", ""
-		}
+		start = i + 3
+	}
+	end := len(s)
+	if j := strings.IndexByte(s[start:], '/'); j >= 0 {
+		end = start + j
+	}
+	if at := strings.LastIndexByte(s[:end], '@'); at >= start {
+		return s[:start] + s[at+1:], "", ""
 	}
 	return raw, "", ""
 }
@@ -86,7 +85,9 @@ func redactURL(raw string) string {
 func hostPort(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return "", err
+		// 不能把 *url.Error 原样往上抛：它的文本里带着整条 URL（含口令），
+		// 而这条错误一路会被 %v 打进 clipnest.log。
+		return "", fmt.Errorf("地址格式不对：%s", redactURL(raw))
 	}
 	host := u.Hostname()
 	if host == "" {

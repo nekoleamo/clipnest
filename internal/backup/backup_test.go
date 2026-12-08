@@ -12,6 +12,9 @@ import (
 	"clipnest/internal/model"
 )
 
+// testImageHash 是合法的图片哈希（导入/合并入口会校验 content）。
+const testImageHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
 	database, err := db.OpenMemory()
@@ -85,7 +88,8 @@ func TestExportImportRoundTripsItemsAndGroups(t *testing.T) {
 	if err := db.UpdateMeta(src, res.ID, db.MetaPatch{GroupID: &gid}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Upsert(src, model.NewImage("abc.png", 80, 60)); err != nil {
+	// 图片 content 必须是真哈希（与 app 落盘一致）：导入闸门会拒非哈希的图片条目
+	if _, err := db.Upsert(src, model.NewImage(testImageHash+".png", 80, 60)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,6 +152,43 @@ func TestImportKeepsLocalStateForExistingHash(t *testing.T) {
 	item, _, _ := db.Get(dst, local.ID)
 	if item.Pinned {
 		t.Fatal("导入不该覆盖本地元数据")
+	}
+}
+
+// TestImportSkipsDirtyEntries 备份与同步走同一套入口闸门：kind 不认识、图片 content
+// 不是合法哈希的条目逐条跳过并计数，不能让整份导入回滚（schema 的 CHECK 会拒脏 kind）。
+func TestImportSkipsDirtyEntries(t *testing.T) {
+	dst := openDB(t)
+	payload := Payload{
+		Format:    FormatVersion,
+		App:       "clipnest",
+		CreatedAt: now(),
+		Items: []Item{
+			{ContentHash: model.ContentHash(model.KindText, "正常一条"), Kind: "text", Content: "正常一条"},
+			{ContentHash: "deadbeef00", Kind: "Image", Content: "../../x.png"}, // 大小写变体绕校验
+			{ContentHash: "cafebabe00", Kind: "image", Content: "shot.png"},    // 图片 content 不是哈希
+			{ContentHash: "feedface00", Kind: "bogus", Content: "kind 不在枚举里"},
+		},
+	}
+	plain, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := Seal(plain, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := ImportBytes(dst, blob, "pw")
+	if err != nil {
+		t.Fatalf("脏条目不该让整份导入失败：%v", err)
+	}
+	if report.Inserted != 1 || report.Skipped != 3 {
+		t.Fatalf("应当只进正常那条、其余 3 条跳过：%+v", report)
+	}
+	if n, err := db.Count(dst); err != nil {
+		t.Fatal(err)
+	} else if n != 1 {
+		t.Fatalf("库里条目数 %d", n)
 	}
 }
 

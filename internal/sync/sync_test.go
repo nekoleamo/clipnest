@@ -673,6 +673,53 @@ func TestCredentialsNeverReachLogs(t *testing.T) {
 	}
 }
 
+// TestCheckNameWhitelist checkName 是白名单：黑名单时代 `%2e%2e%2f` 这类编码形式能过后
+// 被 WebDAV 服务端解码归一化——下面这些正是黑名单挡不住而白名单挡得住的输入。
+func TestCheckNameWhitelist(t *testing.T) {
+	bad := []string{
+		"%2e%2e%2fpasswd", "a%2F..%2Fb", ".hidden", "x y.json", "a#b.json", "a?b.json",
+		strings.Repeat("a", 513), "", "/abs.json", "../x.json", "a//b.json", "a\\b.json",
+	}
+	for _, n := range bad {
+		if err := checkName(n); err == nil {
+			t.Fatalf("checkName(%q) 应当被拒", n)
+		}
+	}
+	good := []string{"A.json", "blobs/ab/" + testImageHash + ".png", "dev-1-20261208T101010.json", "a.b_c-d.json"}
+	for _, n := range good {
+		if err := checkName(n); err != nil {
+			t.Fatalf("checkName(%q) 应当放行：%v", n, err)
+		}
+	}
+}
+
+// TestLogSkipOnceKeyedByName 节流 key 必须是包名本身：带 reason 的话
+// 调用方成功解析后的 `skipLogged.Delete(name)` 永远命中不了，条目会在进程里只增不减。
+func TestLogSkipOnceKeyedByName(t *testing.T) {
+	const name = "Dev-1-20261208T101010.json"
+	skipLogged.Delete(name)
+	logSkipOnce(name, "第一次错")
+	if _, ok := skipLogged.Load(name); !ok {
+		t.Fatal("节流 key 不是包名（Delete(name) 将永远删不掉）")
+	}
+	skipLogged.Delete(name)
+	if _, ok := skipLogged.Load(name); ok {
+		t.Fatal("Delete 没删掉")
+	}
+}
+
+// TestHostPortErrorHasNoCredentials 解析失败时不能把 *url.Error 原样抛出去：
+// 它的文本带着整条 URL（含口令），而这条错误会被 %v 打进 clipnest.log。
+func TestHostPortErrorHasNoCredentials(t *testing.T) {
+	_, err := hostPort("https://ali ce:s3cret@nas.local/dav")
+	if err == nil {
+		t.Fatal("这个地址本来应该解析失败（用例前提变了）")
+	}
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("hostPort 的错误漏了口令：%v", err)
+	}
+}
+
 // TestRedactURLFailsClosedOnBadInput 解析不了时也必须剥口令：
 // 旧实现「解析失败就原样返回」正是 fail-open，而带空格的地址恰好解析失败。
 func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
@@ -682,6 +729,10 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 	}
 	if got := redactURL(raw); strings.Contains(got, "s3cret") {
 		t.Fatalf("解析失败时漏了口令：%q", got)
+	}
+	// 连协议都没写的写法（解析必失败）同样要剥：口令段在第一个 `/` 之前
+	if got := redactURL("alice:s3cret@nas:5005/dav"); strings.Contains(got, "s3cret") {
+		t.Fatalf("无协议地址漏了口令：%q", got)
 	}
 	tr := NewWebDavTransport(raw, "clipnest", "", "", false)
 	if strings.Contains(tr.base, "s3cret") {
