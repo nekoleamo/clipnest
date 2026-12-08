@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -80,17 +81,20 @@ func TestRowDragCarriesClipboardPayload(t *testing.T) {
 }
 
 // TestFilterBarAndPreviewLayout 窄面板时预览栏收起，宽的时候出现。
+//
+// 条数已经挪到底栏（筛选栏挤不下它，窄面板第一个被牺牲的就是它），
+// 所以这里不再有 showCount 这档取舍。
 func TestFilterBarAndPreviewLayout(t *testing.T) {
 	wide := layoutFor(720)
-	if !wide.showPreview || wide.previewW != previewWidth || !wide.showCount {
+	if !wide.showPreview || wide.previewW != previewWidth {
 		t.Fatalf("720 宽应当完整显示：%+v", wide)
 	}
 	mid := layoutFor(660)
-	if !mid.showPreview || mid.previewW >= previewWidth || mid.showCount {
-		t.Fatalf("660 宽应当收窄预览、去掉条数：%+v", mid)
+	if !mid.showPreview || mid.previewW >= previewWidth {
+		t.Fatalf("660 宽应当收窄预览：%+v", mid)
 	}
 	narrow := layoutFor(480)
-	if narrow.showPreview || narrow.showCount || !narrow.compactFilter {
+	if narrow.showPreview || !narrow.compactFilter {
 		t.Fatalf("480 宽应当只剩列表：%+v", narrow)
 	}
 }
@@ -183,4 +187,36 @@ func TestKeyboardMoveScrollsSelectionIntoView(t *testing.T) {
 func itoaPad(n int) string {
 	s := "000" + strconv.Itoa(n)
 	return s[len(s)-3:]
+}
+
+// TestCountLivesInFooter 条数从筛选栏挪到底栏右侧：筛选栏本来就挤
+// （类型/时间/分组/全选都在那儿），窄面板第一个牺牲的就是它。
+func TestCountLivesInFooter(t *testing.T) {
+	a := newTestApp(t)
+	record(t, a, "只有一条")
+	tt := ui.NewTester(a.PanelView, 720, 560)
+	tt.Frame()
+	tt.Frame()
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "共 ") && strings.Contains(s, " 条") {
+			t.Fatalf("筛选栏里还留着计数：%q", s)
+		}
+	}
+	if _, ok := tt.Find("1/1 条"); !ok {
+		t.Fatalf("底栏右侧没显示计数，实际文本：%v", tt.Texts())
+	}
+}
+
+// TestFooterCountShowsLoadedWhenPaged 没全加载时底栏补「已加载 N」，否则用户不知道下面还有。
+func TestFooterCountShowsLoadedWhenPaged(t *testing.T) {
+	a := newTestApp(t)
+	seedMany(t, a, PageSize+5)
+	a.Refresh()
+	tt := ui.NewTester(a.PanelView, 720, 560)
+	tt.Frame()
+	tt.Frame()
+	want := fmt.Sprintf("1/%d 条 · 已加载 %d", PageSize+5, PageSize)
+	if _, ok := tt.Find(want); !ok {
+		t.Fatalf("底栏没显示 %q，实际：%v", want, tt.Texts())
+	}
 }

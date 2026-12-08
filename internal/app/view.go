@@ -217,14 +217,26 @@ func (a *App) panelView(c *ui.Context) {
 		})
 
 		sel, total := a.Selection()
+		// 计数只在底栏右侧出现一次：以前挤在筛选栏右边（类型/时间/分组/全选都在那儿），
+		// 窄面板第一个牺牲的就是它；底栏本来就有横贯整条的空白。
+		countLabel := ""
+		if a.mode() == modeSnippets {
+			sel, total = a.SnippetSelection()
+			if total > 0 {
+				countLabel = fmt.Sprintf("%d/%d 个片段", min(sel, total-1)+1, total)
+			}
+		} else if dbTotal := a.Total(); dbTotal > 0 {
+			loaded := len(a.Rows())
+			countLabel = fmt.Sprintf("%d/%d 条", min(sel, int(dbTotal)-1)+1, dbTotal)
+			if int64(loaded) < dbTotal {
+				countLabel += fmt.Sprintf(" · 已加载 %d", loaded)
+			}
+		}
 		hints := Hints()
 		if l.compactHints {
 			hints = CompactHints()
 		}
 		footer := hints
-		if total > 0 {
-			footer = fmt.Sprintf("%d/%d · %s", min(sel, total-1)+1, total, hints)
-		}
 		if n := len(a.Marked()); n > 0 {
 			footer = fmt.Sprintf("已选 %d 条 · %sD 删除 · Esc 取消 · ", n, ModPrefix()) + footer
 		}
@@ -236,10 +248,13 @@ func (a *App) panelView(c *ui.Context) {
 		}
 		// 底栏：只压一档中性叠色 + 顶边发丝线，别用实白底（深色背景下像贴了一条胶带）。
 		// 文字用正文色 —— 之前用 TextMuted 时，画布一透就跟着糊。
-		info := ui.Row(c).FillWidth().Padding(sp1, 4).Background(pal.hover).
+		info := ui.Row(c).FillWidth().Gap(sp2).Padding(sp1, 4).Background(pal.hover).
 			BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline)
 		info.Children(func() {
-			ui.Text(c, footer).FontSize(fsCaption).TextColor(th.Text)
+			ui.Text(c, footer).FontSize(fsCaption).TextColor(th.Text).Grow(1).Ellipsis("…")
+			if countLabel != "" {
+				ui.Text(c, countLabel).FontSize(fsTiny).TextColor(th.Text)
+			}
 		})
 	})
 
@@ -301,7 +316,6 @@ func (a *App) searchField(c *ui.Context) ui.Element {
 type panelLayout struct {
 	showPreview   bool    // 右栏预览
 	previewW      float32 // 预览栏宽度
-	showCount     bool    // 筛选栏右侧的「共 N 条」
 	compactFilter bool    // 筛选标签用短文案
 	compactHints  bool    // 底部提示用短文案
 	compactRows   bool    // 列表行回落到单行（面板太窄时省纵向空间）
@@ -310,11 +324,10 @@ type panelLayout struct {
 
 // layoutFor 按宽度决定放得下什么：720（默认）全给；窄了先省条数、再收预览，最后只留列表。
 func layoutFor(w float32) panelLayout {
-	l := panelLayout{showPreview: true, previewW: previewWidth, showCount: true}
+	l := panelLayout{showPreview: true, previewW: previewWidth}
 	switch {
 	case w < 560: // 只剩列表（类型分段 + 时间 + 分组一行放不下）
 		l.showPreview = false
-		l.showCount = false
 		l.compactFilter = true
 		l.compactHints = true
 		l.filterWrap = true
@@ -322,13 +335,11 @@ func layoutFor(w float32) panelLayout {
 		l.filterWrap = true
 	case w < 620: // 预览很窄，筛选与提示都用短文案
 		l.previewW = 180
-		l.showCount = false
 		l.compactFilter = true
 		l.compactHints = true
 		l.filterWrap = true
 	case w < 700: // 预览收窄
 		l.previewW = 220
-		l.showCount = false
 		l.compactHints = true
 	case w < 780: // 默认宽度：只把底栏提示缩短
 		l.compactHints = true
@@ -473,14 +484,6 @@ func (a *App) filterSecond(c *ui.Context, l panelLayout, groupNow string, th *ui
 			if ui.Button(c, "全选").Clicked() {
 				a.later(func() { a.MarkAllLoaded() })
 			}
-		}
-		if l.showCount {
-			total := a.Total()
-			label := fmt.Sprintf("共 %d 条", total)
-			if loaded := len(a.Rows()); a.HasMore() || int64(loaded) < total {
-				label = fmt.Sprintf("共 %d 条（已加载 %d）", total, loaded)
-			}
-			ui.Text(c, label).FontSize(fsTiny).TextColor(th.Text)
 		}
 		// 剩下的空白当窗口拖拽把手（比手指还好用，且点不到任何控件）
 		ui.Box(c).Grow(1).FillHeight().DragWindow()
