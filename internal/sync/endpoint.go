@@ -69,16 +69,22 @@ func hostPort(raw string) (string, error) {
 //
 // 不做 WebDAV 认证：端口能连上就说明这条链路通，认证由真正的同步去谈。
 func Reachable(raw string, timeout time.Duration) bool {
+	return probeAddr(raw, timeout) == nil
+}
+
+// probeAddr 是带原因的探测：连不上时把 systemd 式的原因（refused / timeout / no route）
+// 一起带出来——用户报「NAS 连不上」时，日志里只有一句「不通」是查不出问题的。
+func probeAddr(raw string, timeout time.Duration) error {
 	addr, err := hostPort(raw)
 	if err != nil {
-		return false
+		return err
 	}
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
-		return false
+		return fmt.Errorf("%s: %w", addr, err)
 	}
 	_ = conn.Close()
-	return true
+	return nil
 }
 
 // 端点缓存：同一组候选地址 5 分钟内不重复探测。
@@ -121,13 +127,14 @@ func ResolveEndpoint(b Backend, probe time.Duration) (Endpoint, error) {
 	endpointMu.Unlock()
 
 	for _, cand := range candidates {
-		if Reachable(cand.URL, probe) {
-			endpointMu.Lock()
-			endpointCache[key] = cachedEndpoint{ep: cand, until: time.Now().Add(endpointTTL)}
-			endpointMu.Unlock()
-			return cand, nil
+		if err := probeAddr(cand.URL, probe); err != nil {
+			Logf("SYNC endpoint down: %s（%v）", cand.URL, err)
+			continue
 		}
-		Logf("SYNC endpoint down: %s", cand.URL)
+		endpointMu.Lock()
+		endpointCache[key] = cachedEndpoint{ep: cand, until: time.Now().Add(endpointTTL)}
+		endpointMu.Unlock()
+		return cand, nil
 	}
 	return Endpoint{}, fmt.Errorf("%s 和 %s 都连不上（局域网与 Tailscale 都不通）",
 		candidates[0].URL, candidates[1].URL)

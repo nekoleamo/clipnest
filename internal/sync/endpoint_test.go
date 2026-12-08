@@ -172,3 +172,19 @@ func TestSummaryMentionsFallback(t *testing.T) {
 		t.Fatalf("摘要里应带备用地址：%q", s)
 	}
 }
+
+// TestProbeAddrExplainsFailure 探测失败要带原因：光说「不通」没法排查（NAS 端口没开 vs 网线没插）。
+func TestProbeAddrExplainsFailure(t *testing.T) {
+	// 本机上肯定没人监听的高位端口
+	err := probeAddr("http://127.0.0.1:1", 300*time.Millisecond)
+	if err == nil {
+		t.Fatal("127.0.0.1:1 应当拨不通")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "127.0.0.1:1") {
+		t.Fatalf("错误里要带地址：%s", msg)
+	}
+	if !strings.Contains(msg, "refused") && !strings.Contains(msg, "connect") {
+		t.Fatalf("错误里要带原因（refused/connect）：%s", msg)
+	}
+}
