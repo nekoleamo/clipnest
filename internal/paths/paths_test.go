@@ -51,8 +51,12 @@ func TestEnsureCreatesAllDirsAndIsIdempotent(t *testing.T) {
 		filepath.Join(root, "images", "thumbnails"),
 		filepath.Join(root, "backups"),
 	} {
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
 			t.Fatalf("缺目录 %s", dir)
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("目录 %s 权限 %o，应当 0700（里面是整份剪贴板历史）", dir, perm)
 		}
 	}
 
@@ -148,5 +152,30 @@ func TestValidImageHash(t *testing.T) {
 	}
 	if _, good := ImageHashOf("../../etc/passwd.png"); good {
 		t.Fatal("路径穿越的文件名不该通过校验")
+	}
+}
+
+// TestEnsureTightensExistingDirs 升级前建的 0755 目录要在启动时收紧到 0700：
+// MkdirAll 不会改已存在目录的权限。
+func TestEnsureTightensExistingDirs(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	if err := os.MkdirAll(filepath.Join(root, "images", "origin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := FromRoot(root)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, filepath.Join(root, "images", "origin")} {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("%s 没被收紧：%o", dir, perm)
+		}
 	}
 }

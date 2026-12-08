@@ -36,6 +36,11 @@ func Open(path string, max int64) (*Writer, error) {
 	// OpenFile 的 mode 只在新建时生效：已装机的 0644 文件不会自动收紧，补一次 chmod。
 	// 日志里会出现主机名、共享路径、设备名与用户文本，不该让本机别的账号读到。
 	_ = f.Chmod(fileMode)
+	// 升级前留下的 .1 要等下次轮转（2MB）才会碰到，里面装着更早的搜索词/口令段：
+	// 打开时顺手收紧一次，别让它一直裸着。
+	if fi, err := os.Stat(path + ".1"); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(path+".1", fileMode)
+	}
 	w.f = f
 	if st, err := f.Stat(); err == nil {
 		w.size = st.Size()

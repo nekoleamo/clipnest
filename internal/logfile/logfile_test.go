@@ -98,6 +98,14 @@ func TestLogFileIsPrivate(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// 升级前留下的 .1（装着更早的搜索词/口令段）也要在打开时收紧，
+	// 不能等下一次 2MB 轮转才碰它
+	if err := os.WriteFile(path+".1", []byte("old .1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path+".1", 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	w, err := Open(path, 1<<10)
 	if err != nil {
@@ -111,6 +119,12 @@ func TestLogFileIsPrivate(t *testing.T) {
 	}
 	if perm := st.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("日志权限 %o，应当 0600", perm)
+	}
+
+	if fi, err := os.Stat(path + ".1"); err != nil {
+		t.Fatal(err)
+	} else if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("存量 .1 没被收紧：%o", perm)
 	}
 
 	// 写爆上限触发轮转：.1 也要是 0600

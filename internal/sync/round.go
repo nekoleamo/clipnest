@@ -413,7 +413,7 @@ func pullBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 			Logf("SYNC blob dir failed %s: %v", hash, err)
 			continue
 		}
-		if err := os.WriteFile(originPath, data, 0o644); err != nil {
+		if err := os.WriteFile(originPath, data, 0o600); err != nil {
 			Logf("SYNC blob write failed %s: %v", hash, err)
 			continue
 		}

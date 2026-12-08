@@ -145,7 +145,7 @@ func (s *Store) saveImage(img *ImageBytes) (model.NewItem, error) {
 		return model.NewItem{}, err
 	}
 	if _, err := os.Stat(origin); err != nil {
-		if err := os.WriteFile(origin, img.PNG, 0o644); err != nil {
+		if err := os.WriteFile(origin, img.PNG, 0o600); err != nil {
 			return model.NewItem{}, err
 		}
 	}
@@ -153,7 +153,7 @@ func (s *Store) saveImage(img *ImageBytes) (model.NewItem, error) {
 		// 小图不缩：直接拷原图字节（重编码反而更大）。
 		if maxOf(img.Width, img.Height) <= ThumbnailMax {
 			if data, err := os.ReadFile(origin); err == nil {
-				_ = os.WriteFile(thumb, data, 0o644)
+				_ = os.WriteFile(thumb, data, 0o600)
 			}
 		} else if err := writeThumbnail(img.PNG, thumb); err != nil {
 			// 缩略图失败不影响原图与入库（面板退化成显示尺寸）。
@@ -192,7 +192,7 @@ func writeThumbnail(pngBytes []byte, to string) error {
 	if err := png.Encode(&buf, dst); err != nil {
 		return err
 	}
-	return os.WriteFile(to, buf.Bytes(), 0o644)
+	return os.WriteFile(to, buf.Bytes(), 0o600)
 }
 
 // Remove 删一条：库里删掉，图片条目连 images/ 里的原图与缩略图一起删。

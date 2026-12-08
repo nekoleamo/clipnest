@@ -81,7 +81,11 @@ func (p Paths) ImageThumbnail(hash string) string {
 	return filepath.Join(p.ImagesDir(), "thumbnails", shard(hash), imageName(hash))
 }
 
-// Ensure 建好全部目录（幂等）。
+// DirMode 是数据目录权限：0700。里面是整份剪贴板历史（库、图片原图、备份、日志），
+// 同机别的账号不该进得来；即使更里层的文件还是旧权限，少了这个 x 位也就读不到了。
+const DirMode os.FileMode = 0o700
+
+// Ensure 建好全部目录（幂等），并把升级前留下的 0755 目录收紧。
 func (p Paths) Ensure() error {
 	for _, dir := range []string{
 		p.root,
@@ -89,9 +93,11 @@ func (p Paths) Ensure() error {
 		filepath.Join(p.ImagesDir(), "thumbnails"),
 		p.BackupsDir(),
 	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, DirMode); err != nil {
 			return err
 		}
+		// MkdirAll 不会改已存在目录的权限：老用户升级后要显式收紧一次
+		_ = os.Chmod(dir, DirMode)
 	}
 	return nil
 }
@@ -100,9 +106,11 @@ func (p Paths) Ensure() error {
 func (p Paths) EnsureImageDirs(hash string) (origin, thumb string, err error) {
 	origin, thumb = p.ImageOrigin(hash), p.ImageThumbnail(hash)
 	for _, path := range []string{origin, thumb} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, DirMode); err != nil {
 			return "", "", err
 		}
+		_ = os.Chmod(dir, DirMode)
 	}
 	return origin, thumb, nil
 }

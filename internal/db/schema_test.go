@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -319,5 +321,47 @@ func TestUpgradeFromV6AddsSnippetsAndOCR(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].ID != id {
 		t.Fatalf("升级后按识别文字搜不到：%+v", got)
+	}
+}
+
+// TestOpenKeepsDatabasePrivate 库与 WAL/SHM 必须是 0600：里面是整份剪贴板历史，
+// 而且驱动自己建的 WAL 走 umask，升级前留下的文件还可能是 0644。
+func TestOpenKeepsDatabasePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clipnest.db")
+	// 模拟「升级前就存在的 0644 库」：先正常建一个，再把权限改回 0644 重新打开
+	first, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Exec("INSERT INTO groups(name, sort) VALUES('g', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(f); err != nil {
+			continue
+		}
+		if err := os.Chmod(f, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	database, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	// 再写一笔，确保 WAL 在收紧之后确实存在
+	if _, err := database.Exec("INSERT INTO groups(name, sort) VALUES('g2', 2)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		fi, err := os.Stat(f)
+		if err != nil {
+			continue // 这个平台/模式可能没有 SHM
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("%s 权限 %o，应当 0600", f, perm)
+		}
 	}
 }

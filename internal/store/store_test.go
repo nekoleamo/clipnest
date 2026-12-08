@@ -218,6 +218,25 @@ func TestImageIsSavedWithThumbnailAndDeduped(t *testing.T) {
 
 	origin := s.Paths.ImageOrigin(hash)
 	thumb := s.Paths.ImageThumbnail(hash)
+	// 原图/缩略图与它们的分片目录都只有本用户可读（整份剪贴板历史不该被别人拿走）
+	for _, f := range []string{origin, thumb} {
+		fi, err := os.Stat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("%s 权限 %o，应当 0600", f, perm)
+		}
+	}
+	for _, d := range []string{filepath.Dir(origin), filepath.Dir(thumb)} {
+		fi, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("分片目录 %s 权限 %o，应当 0700", d, perm)
+		}
+	}
 	originBytes, err := os.ReadFile(origin)
 	if err != nil {
 		t.Fatalf("原图没落盘：%v", err)
