@@ -3,9 +3,11 @@ package sync
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -718,6 +720,16 @@ func TestHostPortErrorHasNoCredentials(t *testing.T) {
 	if strings.Contains(err.Error(), "s3cret") {
 		t.Fatalf("hostPort 的错误漏了口令：%v", err)
 	}
+	// 口令里带 `/`（base64 类口令常有）：解析失败后 `@` 落在第一个 `/` 之后，
+	// 手工裁剪也判不出边界——这时必须 fail-closed，不能把原文抛出去
+	slashy := "https://alice:abcd/efgh=@nas.local:5005/dav"
+	_, err = hostPort(slashy)
+	if err == nil {
+		t.Fatal("这个地址本来应该解析失败（用例前提变了）")
+	}
+	if strings.Contains(err.Error(), "abcd") || strings.Contains(err.Error(), "efgh") {
+		t.Fatalf("hostPort 的错误漏了带 / 的口令：%v", err)
+	}
 }
 
 // TestRedactURLFailsClosedOnBadInput 解析不了时也必须剥口令：
@@ -737,6 +749,62 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 	tr := NewWebDavTransport(raw, "clipnest", "", "", false)
 	if strings.Contains(tr.base, "s3cret") {
 		t.Fatalf("解析失败时 transport.base 带着口令：%q", tr.base)
+	}
+
+	// 口令里带 `/`：边界判不出来时返回占位串，而不是原文（fail-closed）
+	slashy := "https://alice:abcd/efgh=@nas.local:5005/dav"
+	if _, err := url.Parse(slashy); err == nil {
+		t.Fatal("这个地址本来应该解析失败（用例前提变了）")
+	}
+	got := redactURL(slashy)
+	if strings.Contains(got, "abcd") || strings.Contains(got, "efgh") || got == slashy {
+		t.Fatalf("带 / 的口令被原样返回（fail-open）：%q", got)
+	}
+	if got != redactedURLPlaceholder {
+		t.Fatalf("判不出边界时应当返回占位串，实际 %q", got)
+	}
+	if tr := NewWebDavTransport(slashy, "clipnest", "", "", false); strings.Contains(tr.base, "efgh") {
+		t.Fatalf("transport.base 带着带 / 的口令：%q", tr.base)
+	}
+}
+
+// TestLogRemoteOnceListsNewest 远端清单只列**最新**的 20 个（升序 → 取尾部），
+// 且每个名字都要削长度（对端可控的超长 href 不能撑爆这一行）。
+func TestLogRemoteOnceListsNewest(t *testing.T) {
+	oldLogf := Logf
+	var got string
+	Logf = func(format string, args ...any) { got = fmt.Sprintf(format, args...) }
+	oldLast := lastRemoteLog
+	t.Cleanup(func() { Logf = oldLogf; lastRemoteLog = oldLast })
+	lastRemoteLog = ""
+
+	names := make([]string, 0, 25)
+	for i := 0; i < 25; i++ {
+		names = append(names, fmt.Sprintf("Dev-1-20261208T10%02d00.json", i))
+	}
+	sort.Strings(names)
+	logRemoteOnce(names)
+	if got == "" {
+		t.Fatal("清单变了却没记一行")
+	}
+	if strings.Contains(got, "100000") || strings.Contains(got, "100400") {
+		t.Fatalf("列的是最旧的包：%s", got)
+	}
+	if !strings.Contains(got, "102400") {
+		t.Fatalf("最新那一包没出现在日志里：%s", got)
+	}
+	if !strings.Contains(got, "只列后 20 个") {
+		t.Fatalf("截断文案没跟着改：%s", got)
+	}
+
+	// 超长 href 要被削短
+	lastRemoteLog = ""
+	got = ""
+	huge := append([]string(nil), names...)
+	huge[len(huge)-1] = strings.Repeat("x", 5000) + ".json"
+	logRemoteOnce(huge)
+	if len(got) > 2000 {
+		t.Fatalf("单行日志没削短：%d 字节", len(got))
 	}
 }
 

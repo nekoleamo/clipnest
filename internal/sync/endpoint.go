@@ -48,16 +48,21 @@ func endpoints(b Backend) []Endpoint {
 //
 // 解析失败时**退化成字符串裁剪**而不是原样返回：这个函数唯一的职责就是别让口令漏出去，
 // 「解析不了就当没事」正是 fail-open——地址里多一个空格会让 url.Parse 失败，口令照样被打印。
+// redactedURLPlaceholder 是「判不出口令边界」时的替代串：宁可少一行诊断信息，
+// 也不能把可能含口令的原文返回出去。
+const redactedURLPlaceholder = "<地址含口令，已隐去>"
+
 func stripUserinfo(raw string) (clean, user, password string) {
 	s := strings.TrimSpace(raw)
-	if u, err := url.Parse(s); err == nil && u.User != nil {
+	u, err := url.Parse(s)
+	if err == nil && u.User != nil {
 		user = u.User.Username()
 		password, _ = u.User.Password()
 		u.User = nil
 		return u.String(), user, password
 	}
-	// 退化路径：完全不依赖解析。userinfo 只可能出现在第一个 `/` 之前，以**最后一个** `@`
-	// 结尾（口令里允许有 `@`）；没有 `://` 的写法（`user:pass@nas:5005/dav`）也一并处理。
+	// 手工裁剪：userinfo 只可能在 authority 区（第一个 `/` 之前），以**最后一个** `@` 结尾
+	// （口令里允许有 `@`）。没有 `://` 的写法（`user:pass@nas:5005/dav`）也一并处理。
 	start := 0
 	if i := strings.Index(s, "://"); i >= 0 {
 		start = i + 3
@@ -68,6 +73,12 @@ func stripUserinfo(raw string) (clean, user, password string) {
 	}
 	if at := strings.LastIndexByte(s[:end], '@'); at >= start {
 		return s[:start] + s[at+1:], "", ""
+	}
+	// 解析失败 + authority 区找不到 `@` + 整串却有 `@`：口令里带 `/`
+	// （base64 类口令常带，`https://alice:abcd/efgh=@nas/dav`），边界判不出来。
+	// fail-closed：不返回原文。
+	if err != nil && strings.ContainsRune(s[start:], '@') {
+		return redactedURLPlaceholder, "", ""
 	}
 	return raw, "", ""
 }

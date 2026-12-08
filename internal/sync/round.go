@@ -273,22 +273,27 @@ var lastRemoteLog string
 // logRemoteOnce 远端包清单变了就记一行 —— 排查「两台没同步」时，
 // 一张文件清单就能看出对端到底有没有在写、写的是新格式还是旧格式。
 func logRemoteOnce(names []string) {
-	// 只打前 20 个：清单来自对端（PROPFIND 的 href，名字长度不受本机控制），
-	// 整份 join 进一行可能几十 MB，还会永久占住 lastRemoteLog。
+	// 只列**最新**的 20 个：names 是升序，包名里的时刻可排 → 尾部才是最新的；
+	// 排查「两台没同步」要看的就是最新那一包，取头部只会列出一堆七八天前的旧包。
 	shown := names
+	more := ""
 	if len(shown) > 20 {
-		shown = shown[:20]
+		shown = shown[len(shown)-20:]
+		more = " …（清单只列后 20 个）"
 	}
-	key := fmt.Sprintf("%d|%s", len(names), strings.Join(shown, ","))
+	// 名字来自对端 PROPFIND 的 href（readLimited 上限 64MB）：逐条削长度，
+	// 不然一个超长 href 就能撑爆这一行，并被 lastRemoteLog 永久占住。
+	parts := make([]string, len(shown))
+	for i, n := range shown {
+		parts[i] = clipForLog(n, 64)
+	}
+	joined := strings.Join(parts, ",")
+	key := fmt.Sprintf("%d|%s", len(names), joined)
 	if key == lastRemoteLog {
 		return
 	}
 	lastRemoteLog = key
-	more := ""
-	if len(names) > len(shown) {
-		more = " …（清单只列前 20 个）"
-	}
-	Logf("SYNC remote %d 个包：%s%s", len(names), strings.Join(shown, ","), more)
+	Logf("SYNC remote %d 个包：%s%s", len(names), joined, more)
 }
 
 // cleanupOwnPackages 删掉本机超过保留期的增量包。
