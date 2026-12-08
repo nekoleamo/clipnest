@@ -145,7 +145,7 @@ func NewWebDavTransport(rawURL, remoteDir, user, password string, insecureTLS bo
 	if !certain {
 		// 判不准口令边界：绝不能把原文拼进 t.base（那样每次 http 报错都会端出口令），
 		// 也不能把占位串当地址（同步会悄悄死掉）——直接报配置错误。
-		return nil, fmt.Errorf("地址里的口令段无法识别，请把用户名与口令分开填：%s", redactURL(rawURL))
+		return nil, fmt.Errorf("地址里的口令段无法识别（%s），请把用户名与口令分开填", atHint(rawURL))
 	}
 	if user == "" {
 		user = u

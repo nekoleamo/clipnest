@@ -182,6 +182,12 @@ func (a *App) SavePrefs() {
 		nextCfg.Backend = clipsync.Backend{Kind: clipsync.BackendLocalDir, Path: f.syncDir}
 	}
 	nextCfg = nextCfg.Normalize()
+	// 地址里的口令段判不准这种问题，保存时就拦住并说清是哪个框：
+	// 让它落到每轮同步的底栏 ❌ 上，用户既不知道改哪条也看不出哪个字符有问题。
+	if err := nextCfg.CheckURLs(); err != nil {
+		f.status = "❌ " + err.Error()
+		return
+	}
 	if err := clipsync.SaveConfig(nextCfg, a.Paths); err != nil {
 		f.status = "❌ 同步配置保存失败：" + err.Error()
 		return

@@ -11,6 +11,7 @@ package sync
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -148,6 +149,28 @@ func (c Config) Normalize() Config {
 	return c
 }
 
+// CheckURLs 检查两条 WebDAV 地址是否可用（口令段判不准的直接指出来）。
+//
+// 这道判定以前只在每轮 OpenTransport 里发生：用户会在底栏看到 ❌ 却不知道该改哪个框。
+// 现在保存时（app.SavePrefs）与同步启动时（Ready）都先过一遍，错误里带「主地址 / 备用地址」标签。
+func (c Config) CheckURLs() error {
+	if c.Backend.Kind != BackendWebDav {
+		return nil
+	}
+	for _, it := range []struct{ label, raw string }{
+		{"主地址", c.Backend.URL},
+		{"备用地址", c.Backend.FallbackURL},
+	} {
+		if it.raw == "" {
+			continue
+		}
+		if _, _, _, certain := stripUserinfo(it.raw); !certain {
+			return fmt.Errorf("%s里的 @ 无法确定是否属于口令段（%s），请把用户名与口令分开填", it.label, atHint(it.raw))
+		}
+	}
+	return nil
+}
+
 // Ready 判断配置填完整没（能建后端才会去同步）。
 func (c Config) Ready() error {
 	if !c.Enabled {
@@ -162,6 +185,9 @@ func (c Config) Ready() error {
 		}
 		if c.Backend.Username == "" {
 			return errors.New("还没填 WebDAV 用户名")
+		}
+		if err := c.CheckURLs(); err != nil {
+			return err
 		}
 	case BackendLocalDir:
 		if c.Backend.Path == "" {

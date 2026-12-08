@@ -787,6 +787,43 @@ func TestRedactURLFailsClosedOnBadInput(t *testing.T) {
 	}
 }
 
+// TestCheckURLsLabelsFieldAndHint 判不准口令时要指出**哪条**地址（主/备用）与**哪个字符**，
+// 既不能只贴占位串，也不能把地址原文（可能含口令）带进文案。
+func TestCheckURLsLabelsFieldAndHint(t *testing.T) {
+	c := DefaultConfig()
+	c.Enabled = true
+	c.Backend = Backend{Kind: BackendWebDav, URL: "https://nas:5005/dav", Username: "u"}
+	if err := c.CheckURLs(); err != nil {
+		t.Fatalf("正常地址不该被拒：%v", err)
+	}
+
+	c.Backend.FallbackURL = "alice:abcd/efgh=@nas:5005/dav"
+	err := c.CheckURLs()
+	if err == nil {
+		t.Fatal("判不准的备用地址应当被拒")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "备用地址") {
+		t.Fatalf("没指出是哪条地址：%q", msg)
+	}
+	if !strings.Contains(msg, "`@` 出现") {
+		t.Fatalf("没给出定位提示（@ 的位置）：%q", msg)
+	}
+	if strings.Contains(msg, "abcd") || strings.Contains(msg, "efgh") {
+		t.Fatalf("文案里带出了口令：%q", msg)
+	}
+	// Ready 也要带上这条（同步启动时就报，别等底栏 ❌）
+	if rerr := c.Ready(); rerr == nil || !strings.Contains(rerr.Error(), "备用地址") {
+		t.Fatalf("Ready 没带上地址判定：%v", rerr)
+	}
+
+	c.Backend.FallbackURL = ""
+	c.Backend.URL = "alice:abcd/efgh=@nas:5005/dav"
+	if err := c.CheckURLs(); err == nil || !strings.Contains(err.Error(), "主地址") {
+		t.Fatalf("主地址判不准时要指出「主地址」：%v", err)
+	}
+}
+
 // TestNormalUserinfoStillBuilds 正常写法（userinfo + 干净的 path）不能被上面的歧义判定误杀。
 func TestNormalUserinfoStillBuilds(t *testing.T) {
 	tr, err := NewWebDavTransport("https://alice:pw@nas:5005/dav", "clipnest", "", "", false)

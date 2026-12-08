@@ -775,3 +775,43 @@ func TestPrefsTabsSwitch(t *testing.T) {
 		t.Fatal("通用页不该还显示「关于」页的内容")
 	}
 }
+
+// TestSavePrefsRejectsAmbiguousURL 判不准口令边界的地址要在**保存时**就拦住并指出是哪个框：
+// 等它落到每轮同步的底栏 ❌ 上，用户既不知道改哪条地址也看不出哪个字符有问题。
+func TestSavePrefsRejectsAmbiguousURL(t *testing.T) {
+	a := newTestApp(t)
+	f := a.PrefsForm()
+	f.syncOn = true
+	f.backendKind = 1
+	f.remoteUser = "u"
+	f.remoteURL = "alice:abcd/efgh=@nas:5005/dav"
+	f.fallbackURL = ""
+	a.SavePrefs()
+	if !strings.Contains(f.status, "主地址") {
+		t.Fatalf("保存时没指出是哪条地址：%q", f.status)
+	}
+	if strings.Contains(f.status, "abcd") || strings.Contains(f.status, "efgh") {
+		t.Fatalf("提示里带出了口令：%q", f.status)
+	}
+
+	// 备用地址同样要指名
+	f = a.PrefsForm()
+	f.remoteURL = "https://nas:5005/dav"
+	f.fallbackURL = "alice:abcd/efgh=@nas:5005/dav"
+	a.SavePrefs()
+	if !strings.Contains(f.status, "备用地址") {
+		t.Fatalf("备用地址判不准时没指出来：%q", f.status)
+	}
+
+	// 干净的配置要能存下去，且落盘的就是这条
+	f = a.PrefsForm()
+	f.fallbackURL = ""
+	a.SavePrefs()
+	if strings.HasPrefix(f.status, "❌") {
+		t.Fatalf("正常配置保存失败：%q", f.status)
+	}
+	c := sync.LoadConfig(a.Paths)
+	if c.Backend.URL != "https://nas:5005/dav" {
+		t.Fatalf("落盘的地址不对：%q", c.Backend.URL)
+	}
+}

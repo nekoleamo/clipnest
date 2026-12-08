@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -100,6 +101,22 @@ func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 		return redactedURLPlaceholder, "", "", false
 	}
 	return raw, "", "", true
+}
+
+// atHint 给出「哪一处 `@` 判不清」的安全提示：只报出现次数与字符位置，绝不贴地址本身
+// （地址里可能就含口令）。用它替代只贴占位串——用户至少知道去哪个配置框、盯着哪个字符改。
+func atHint(raw string) string {
+	s := strings.TrimSpace(raw)
+	var pos []string
+	for i := 0; i < len(s); i++ {
+		if s[i] == '@' {
+			pos = append(pos, strconv.Itoa(i+1))
+		}
+	}
+	if len(pos) == 0 {
+		return fmt.Sprintf("地址共 %d 字符", len(s))
+	}
+	return fmt.Sprintf("`@` 出现 %d 次（第 %s 个字符），地址共 %d 字符", len(pos), strings.Join(pos, "、"), len(s))
 }
 
 // redactURL 把地址里的 userinfo（口令）剥掉再打日志/上界面。
