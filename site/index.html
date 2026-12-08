@@ -147,7 +147,7 @@
     <li><b>2</b><span>平台</span></li>
     <li><b>0</b><span>cgo</span></li>
     <li><b>1</b><span>个二进制</span></li>
-    <li><b>193</b><span>项测试</span></li>
+    <li><b>229</b><span>项测试</span></li>
     <li><b>0</b><span>第三方云</span></li>
   </ul>
 
@@ -155,7 +155,7 @@
   <section id="why">
     <div class="section-head">
       <h2 class="section-title">它解决什么</h2>
-      <p class="section-lede">八件事：前六件是每天都会碰到的，后两件是敢把历史交给它的前提。</p>
+      <p class="section-lede">十件事：前八件是每天都会碰到的，后两件是敢把历史交给它的前提。</p>
     </div>
 
     <div class="features">
@@ -210,7 +210,8 @@
           <h3 class="feature-name">搜索</h3>
           <ul class="feature-points">
             <li>SQLite FTS5 全文检索；<b>两个汉字的短词自动降级 <code>LIKE</code></b>，否则命中不了</li>
-            <li>类型与分组筛选、右侧即时预览、滚到底自动续页，几千条也不卡</li>
+            <li>类型、分组与<b>时间</b>（今天 / 近 7 天 / 近 30 天 / 自定义）筛选可叠加，右侧即时预览、滚到底自动续页</li>
+            <li>开了「识别图片里的文字」之后，截图里的字也能搜到（macOS）</li>
           </ul>
         </div>
       </article>
@@ -229,6 +230,43 @@
           <ul class="feature-points">
             <li>置顶 / 收藏 / 备注 / 分组 / 敏感标记；<kbd>⌘</kbd> 点多选批量删，删完 <b>10 秒内可撤销</b></li>
             <li>这些改动<b>不刷新排序时间</b>（另记 <code>meta_at</code>），同步不会因为它们把整张列表重排一遍</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="feature-media">
+          <div class="frag">
+            <span class="k">snippet</span>
+            <span class="v">今天 {date} 的会改到 {time}
+{{date}} → 字面 {date}
+<em>模板原文入库，粘贴时才替换</em></span>
+          </div>
+        </div>
+        <div>
+          <h3 class="feature-name">片段库</h3>
+          <ul class="feature-points">
+            <li>常粘的那几句话存成模板，面板顶部切到「片段」就能搜、能改、<kbd>⏎</kbd> 直接粘贴</li>
+            <li>模板里写 <code>{date}</code> / <code>{time}</code> / <code>{datetime}</code>，<b>只在粘贴那一刻替换</b>——
+              <code>{{</code> 输出字面 <code>{</code>，<code>${...}</code> 和不认识的 <code>{xxx}</code> 原样保留，代码片段不会被改坏</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="feature-media">
+          <div class="frag">
+            <span class="k">ocr</span>
+            <span class="v">VNDetectText → ocr_text
+截图里的字 → 可搜、可复制
+<em>本机识别，不进同步包</em></span>
+          </div>
+        </div>
+        <div>
+          <h3 class="feature-name">图里的字</h3>
+          <ul class="feature-points">
+            <li>macOS 上可选打开「识别图片里的文字」：截图在后台串行识别，识别结果<b>能被搜索命中</b>，也能单独复制</li>
+            <li>识别是<b>本机派生数据</b>：不进同步包、不影响排序；超过 4MB 或 4000 万像素的图直接跳过</li>
           </ul>
         </div>
       </article>
@@ -434,7 +472,7 @@ mygo 自绘 · 无 WebView
       </details>
       <details>
         <summary><h3>能自己改吗？</h3><span class="chev"></span></summary>
-        <p class="answer">能。MIT，<code>go test ./...</code> 193 项，提交前钩子跑 vet + test + Windows 交叉编译。
+        <p class="answer">能。MIT，<code>go test ./...</code> 229 项，提交前钩子跑 vet + test + Windows 交叉编译。
           架构与 12 条行为契约在仓库的 <code>docs/路线图.md</code>。</p>
       </details>
     </div>

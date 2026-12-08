@@ -146,7 +146,7 @@
     <li><b>2</b><span>platforms</span></li>
     <li><b>0</b><span>cgo</span></li>
     <li><b>1</b><span>binary</span></li>
-    <li><b>193</b><span>tests</span></li>
+    <li><b>229</b><span>tests</span></li>
     <li><b>0</b><span>third-party clouds</span></li>
   </ul>
 
@@ -154,7 +154,7 @@
   <section id="why">
     <div class="section-head">
       <h2 class="section-title">What it solves</h2>
-      <p class="section-lede">Eight things: the first six come up every day, the last two are why handing it your history is reasonable.</p>
+      <p class="section-lede">Ten things: the first eight come up every day, the last two are why handing it your history is reasonable.</p>
     </div>
 
     <div class="features">
@@ -228,6 +228,43 @@ pin / star / note / group
           <ul class="feature-points">
             <li>Pin, star, note, group, mark sensitive; <kbd>⌘</kbd>-click several rows to delete in bulk, with a <b>10-second undo</b></li>
             <li>None of these touch the sort timestamp (they write <code>meta_at</code> instead), so a sync never reshuffles the whole list because of them</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="feature-media">
+          <div class="frag">
+            <span class="k">snippet</span>
+            <span class="v">Meeting on {date} moved to {time}
+{{date}} → literal {date}
+<em>stored as a template, expanded on paste</em></span>
+          </div>
+        </div>
+        <div>
+          <h3 class="feature-name">Snippets</h3>
+          <ul class="feature-points">
+            <li>Save the handful of things you paste all day; switch the panel to "Snippets" to search, edit, or paste with <kbd>⏎</kbd></li>
+            <li>Write <code>{date}</code> / <code>{time}</code> / <code>{datetime}</code> and they are <b>expanded only at paste time</b> —
+              <code>{{</code> emits a literal <code>{</code>, while <code>${...}</code> and unknown <code>{xxx}</code> are left untouched, so code snippets survive</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="feature-media">
+          <div class="frag">
+            <span class="k">ocr</span>
+            <span class="v">VNRecognizeText → ocr_text
+text in screenshots → searchable
+<em>recognised locally, never synced</em></span>
+          </div>
+        </div>
+        <div>
+          <h3 class="feature-name">Text in images</h3>
+          <ul class="feature-points">
+            <li>Optional on macOS: screenshots are recognised in a background queue, and the text becomes <b>searchable</b> and copyable</li>
+            <li>It is <b>derived data</b>: never part of the sync package and it does not reorder anything; images over 4 MB or 40 megapixels are skipped</li>
           </ul>
         </div>
       </article>
@@ -434,7 +471,7 @@ mygo drawing · no WebView
       </details>
       <details>
         <summary><h3>Can I read the code?</h3><span class="chev"></span></summary>
-        <p class="answer">Yes. MIT, <code>go test ./...</code> with 193 tests, and a pre-commit hook that runs vet, the tests and a Windows cross-compile.
+        <p class="answer">Yes. MIT, <code>go test ./...</code> with 229 tests, and a pre-commit hook that runs vet, the tests and a Windows cross-compile.
           The architecture and its 12 behavioural contracts are in <code>docs/路线图.md</code>.</p>
       </details>
     </div>
