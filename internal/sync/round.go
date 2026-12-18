@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"clipnest/internal/backup"
@@ -247,7 +248,70 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 }
 
 // skipLogged 记「某个包上次为什么被跳过」的时刻，用来给日志节流。
-var skipLogged = logfile.NewThrottle(10 * time.Minute)
+var skipLogged = newSkipLogMeter(10 * time.Minute)
+
+// skipLogMeter 给 logSkipOnce 做有界节流：key 是远端可控包名，只有成功解析才 Forget，
+// 大量坏包名会让 map 只增不减。所以在 logfile.Throttle 外包一层：放行新 key 时按窗口清扫，
+// 超过上限（skipLogMaxKeys）就从最旧的开始强制淘汰，保证内存有界。
+type skipLogMeter struct {
+	th     *logfile.Throttle
+	window time.Duration
+	mu     sync.Mutex
+	keys   map[string]time.Time
+}
+
+// skipLogMaxKeys 是节流表条目上限（正常也就十来个设备/包名）。
+const skipLogMaxKeys = 512
+
+func newSkipLogMeter(window time.Duration) *skipLogMeter {
+	return &skipLogMeter{
+		th:     logfile.NewThrottle(window),
+		window: window,
+		keys:   make(map[string]time.Time),
+	}
+}
+
+func (m *skipLogMeter) Allow(key string) bool {
+	if !m.th.Allow(key) {
+		return false
+	}
+	now := time.Now()
+	m.mu.Lock()
+	m.keys[key] = now
+	if len(m.keys) > skipLogMaxKeys {
+		for k, at := range m.keys {
+			if now.Sub(at) >= m.window {
+				delete(m.keys, k)
+				m.th.Forget(k)
+			}
+		}
+		// 窗口内短时间涌入大量新 key 时也强制淘汰，确保条目数有界。
+		for k := range m.keys {
+			if len(m.keys) <= skipLogMaxKeys {
+				break
+			}
+			if k == key {
+				continue
+			}
+			delete(m.keys, k)
+			m.th.Forget(k)
+		}
+	}
+	m.mu.Unlock()
+	return true
+}
+
+func (m *skipLogMeter) Forget(key string) {
+	m.th.Forget(key)
+	m.mu.Lock()
+	delete(m.keys, key)
+	m.mu.Unlock()
+}
+
+// Delete 与 Load 沿用 sync.Map 时代的调用点（测试直接用）。
+func (m *skipLogMeter) Delete(key string) { m.Forget(key) }
+
+func (m *skipLogMeter) Load(key string) (time.Time, bool) { return m.th.Load(key) }
 
 // logSkipOnce 同一个包同类错误最多 10 分钟记一次。
 //

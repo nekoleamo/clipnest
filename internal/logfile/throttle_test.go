@@ -61,3 +61,33 @@ func TestThrottleResetAndForget(t *testing.T) {
 		t.Fatal("Forget 后应立刻放行")
 	}
 }
+
+// TestThrottleWindowExpires 窗口过期应重新放行并更新 last（注入 fake now，不真等）。
+func TestThrottleWindowExpires(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	th := NewThrottle(10 * time.Minute)
+	th.now = func() time.Time { return now }
+
+	if !th.Allow("k") {
+		t.Fatal("首次应放行")
+	}
+	if th.Allow("k") {
+		t.Fatal("窗口内应节流")
+	}
+	// 差 1 秒到期：仍应节流
+	now = now.Add(10*time.Minute - time.Second)
+	if th.Allow("k") {
+		t.Fatal("窗口未过应仍节流")
+	}
+	// 越过窗口：应立即放行并刷新 last
+	now = now.Add(2 * time.Second)
+	if !th.Allow("k") {
+		t.Fatal("窗口过期后应放行")
+	}
+	if last, ok := th.Load("k"); !ok || !last.Equal(now) {
+		t.Fatalf("重新放行后 last 应更新为 %s，实际 %s(%v)", now, last, ok)
+	}
+	if th.Allow("k") {
+		t.Fatal("刷新 last 后应重新节流")
+	}
+}

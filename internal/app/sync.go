@@ -3,6 +3,7 @@ package app
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -197,13 +198,29 @@ func (a *App) setSyncStatus(text string) {
 var syncErrorLog = logfile.NewThrottle(10 * time.Minute)
 
 // autoSyncFails / autoSyncNext 是 ticker 自动同步的退避状态：连续失败次数与下一轮最早
-// 允许时刻（UnixNano，0 = 不限制）。只由 runSync 写、ticker 读，用 atomic 跨 goroutine。
+// 允许时刻。只由 runSync 写、ticker 读。
+// 截止时刻用 time.Time（保留 time.Now().Add 的 monotonic 读数，用 Before 比较），
+// 不用 UnixNano：系统墙钟被 NTP 步进/手工回拨时，自动同步不会被静默锁死到墙钟追回。
 // 手动同步（StartSync/startSyncWith）与实时推送（RequestRealtimeSync）不查这个闸，照常尝试；
 // 退避只让 ticker 自动轮让路，避免 NAS 离线时每 5 秒一轮空转 + 刷日志。
 var (
-	autoSyncFails atomic.Int64
-	autoSyncNext  atomic.Int64
+	autoSyncFails  atomic.Int64
+	autoSyncNextMu sync.Mutex
+	autoSyncNext   time.Time // 零值 = 不限制
 )
+
+func setAutoSyncNext(t time.Time) {
+	autoSyncNextMu.Lock()
+	autoSyncNext = t
+	autoSyncNextMu.Unlock()
+}
+
+func getAutoSyncNext() time.Time {
+	autoSyncNextMu.Lock()
+	t := autoSyncNext
+	autoSyncNextMu.Unlock()
+	return t
+}
 
 // syncBasePeriod 是自动同步的基础节拍：实时模式看 PullIntervalSecs，否则 IntervalSecs。
 func syncBasePeriod(cfg clipsync.Config) time.Duration {
@@ -217,13 +234,13 @@ func syncBasePeriod(cfg clipsync.Config) time.Duration {
 func noteSyncFailure(cfg clipsync.Config) {
 	fails := autoSyncFails.Add(1)
 	delay := clipsync.NextDelay(int(fails), syncBasePeriod(cfg))
-	autoSyncNext.Store(time.Now().Add(delay).UnixNano())
+	setAutoSyncNext(time.Now().Add(delay))
 }
 
 // noteSyncSuccess 清零退避状态：成功一次就回到基础节拍。
 func noteSyncSuccess() {
 	autoSyncFails.Store(0)
-	autoSyncNext.Store(0)
+	setAutoSyncNext(time.Time{})
 }
 
 // StartAutoSync 开自动同步：实时模式走短间隔拉取，否则用 IntervalSecs。
@@ -240,7 +257,7 @@ func (a *App) StartAutoSync() {
 	}
 	logf("SYNC loop period=%s realtime=%v", period, cfg.Realtime)
 	autoSyncFails.Store(0)
-	autoSyncNext.Store(0)
+	setAutoSyncNext(time.Time{})
 	go func() {
 		ticker := time.NewTicker(period)
 		defer ticker.Stop()
@@ -256,7 +273,7 @@ func (a *App) StartAutoSync() {
 			}
 			// 连续失败退避：ticker 仍是基础节拍，未到下一轮允许时刻就跳过。
 			// 不重建 ticker，免得和看门狗的节拍判断打架。
-			if next := autoSyncNext.Load(); next != 0 && time.Now().UnixNano() < next {
+			if next := getAutoSyncNext(); !next.IsZero() && time.Now().Before(next) {
 				continue
 			}
 			// 必须另起 goroutine：这一轮如果卡在钥匙串弹窗上，
