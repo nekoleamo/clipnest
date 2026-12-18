@@ -3,8 +3,10 @@ package app
 
 import (
 	"fmt"
+	"sync/atomic"
 	"time"
 
+	"clipnest/internal/logfile"
 	"clipnest/internal/model"
 	clipsync "clipnest/internal/sync"
 )
@@ -122,6 +124,7 @@ func (a *App) runSync(loud bool) {
 
 	cfg := clipsync.LoadConfig(a.Paths)
 	if err := cfg.Ready(); err != nil {
+		noteSyncFailure(cfg)
 		if loud {
 			a.setSyncStatus("⚠️ " + err.Error())
 		}
@@ -131,10 +134,15 @@ func (a *App) runSync(loud bool) {
 	// 再写一遍会把「（重新推送全部历史）」这类补充说明盖掉。
 	report, err := syncOnce(a.Store.DB, cfg, a.Paths)
 	if err != nil {
-		logf("SYNC ERROR %v", err)
+		noteSyncFailure(cfg)
+		if syncErrorLog.Allow(logfile.ErrorSignature(err.Error())) {
+			logf("SYNC ERROR %v", err)
+		}
 		a.setSyncStatus("❌ " + err.Error())
 		return
 	}
+	noteSyncSuccess()
+	syncErrorLog.Reset()
 	applied := report.Applied.Inserted + report.Applied.Updated + report.Applied.Deleted
 	// 实时模式下 5 秒一轮：只有真有变化（或入口换了）才记日志，否则日志几小时就上兆
 	moved := report.Pushed > 0 || applied > 0 || report.BlobsPushed > 0 || report.BlobsPulled > 0
@@ -184,6 +192,40 @@ func (a *App) setSyncStatus(text string) {
 	a.invalidate()
 }
 
+// syncErrorLog 给 runSync 的 SYNC ERROR 日志节流：同一故障签名 10 分钟最多一条。
+// 只影响日志，底栏状态仍每次新鲜写入（用户主动看的时候必须看到当下结果）。
+var syncErrorLog = logfile.NewThrottle(10 * time.Minute)
+
+// autoSyncFails / autoSyncNext 是 ticker 自动同步的退避状态：连续失败次数与下一轮最早
+// 允许时刻（UnixNano，0 = 不限制）。只由 runSync 写、ticker 读，用 atomic 跨 goroutine。
+// 手动同步（StartSync/startSyncWith）与实时推送（RequestRealtimeSync）不查这个闸，照常尝试；
+// 退避只让 ticker 自动轮让路，避免 NAS 离线时每 5 秒一轮空转 + 刷日志。
+var (
+	autoSyncFails atomic.Int64
+	autoSyncNext  atomic.Int64
+)
+
+// syncBasePeriod 是自动同步的基础节拍：实时模式看 PullIntervalSecs，否则 IntervalSecs。
+func syncBasePeriod(cfg clipsync.Config) time.Duration {
+	if cfg.Realtime {
+		return time.Duration(cfg.PullIntervalSecs()) * time.Second
+	}
+	return time.Duration(cfg.IntervalSecs) * time.Second
+}
+
+// noteSyncFailure 记一次失败，并按退避阶梯安排下一轮自动同步。
+func noteSyncFailure(cfg clipsync.Config) {
+	fails := autoSyncFails.Add(1)
+	delay := clipsync.NextDelay(int(fails), syncBasePeriod(cfg))
+	autoSyncNext.Store(time.Now().Add(delay).UnixNano())
+}
+
+// noteSyncSuccess 清零退避状态：成功一次就回到基础节拍。
+func noteSyncSuccess() {
+	autoSyncFails.Store(0)
+	autoSyncNext.Store(0)
+}
+
 // StartAutoSync 开自动同步：实时模式走短间隔拉取，否则用 IntervalSecs。
 func (a *App) StartAutoSync() {
 	cfg := clipsync.LoadConfig(a.Paths)
@@ -197,6 +239,8 @@ func (a *App) StartAutoSync() {
 		return
 	}
 	logf("SYNC loop period=%s realtime=%v", period, cfg.Realtime)
+	autoSyncFails.Store(0)
+	autoSyncNext.Store(0)
 	go func() {
 		ticker := time.NewTicker(period)
 		defer ticker.Stop()
@@ -208,6 +252,11 @@ func (a *App) StartAutoSync() {
 			// 还有一轮真没返回（哪怕被判卡住）就别再叠加：攒着的话，钥匙串弹窗
 			// 一被允许，所有停着的轮次会同时醒来一起推同一个包。
 			if a.syncAlive.Load() && !hard {
+				continue
+			}
+			// 连续失败退避：ticker 仍是基础节拍，未到下一轮允许时刻就跳过。
+			// 不重建 ticker，免得和看门狗的节拍判断打架。
+			if next := autoSyncNext.Load(); next != 0 && time.Now().UnixNano() < next {
 				continue
 			}
 			// 必须另起 goroutine：这一轮如果卡在钥匙串弹窗上，

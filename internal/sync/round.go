@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"clipnest/internal/backup"
@@ -212,7 +211,7 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 			logSkipOnce(name, fmt.Sprintf("版本 %d 不支持", pkg.Version))
 			continue
 		}
-		skipLogged.Delete(name) // 这一包能读了，以后再有新错就立刻记
+		skipLogged.Forget(name) // 这一包能读了，以后再有新错就立刻记
 		report.Pulled += len(pkg.Changes) + len(pkg.Snippets)
 		applied, err := ApplyChanges(db, pkg.Changes)
 		if err != nil {
@@ -248,23 +247,18 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 }
 
 // skipLogged 记「某个包上次为什么被跳过」的时刻，用来给日志节流。
-var skipLogged sync.Map
+var skipLogged = logfile.NewThrottle(10 * time.Minute)
 
 // logSkipOnce 同一个包同类错误最多 10 分钟记一次。
 //
 // 对端口令不对时这一包每 5 秒就会被重试一次；不节流的话日志两小时就能刷满 2MB
 // 把有用的记录轮转掉（实测一天几百条一样的「解密失败」）。
 func logSkipOnce(name, reason string) {
-	// key 只用包名：调用方成功解析后会 `skipLogged.Delete(name)`，带上 reason 就永远删不掉
+	// key 只用包名：调用方成功解析后 `skipLogged.Forget(name)` 清零，带上 reason 就永远删不掉
 	// （条目只增不减，而 name 是远端可控的）。
-	key := name
-	now := time.Now()
-	if last, ok := skipLogged.Load(key); ok {
-		if t, ok := last.(time.Time); ok && now.Sub(t) < 10*time.Minute {
-			return
-		}
+	if !skipLogged.Allow(name) {
+		return
 	}
-	skipLogged.Store(key, now)
 	Logf("SYNC skip %s: %s", logfile.Clip(name, 64), reason)
 }
 

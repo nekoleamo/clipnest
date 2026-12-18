@@ -98,6 +98,8 @@ docs/            路线图、执行计划、验证记录
 
 33. **purego 调 ObjC（OCR 走 Vision）三个必踩坑**：①`NSAutoreleasePool` 在 purego 调用栈里 drain 会偶发 SIGSEGV，改成每个对象显式 `alloc/init` + `release`；②selector 写错不报错——`init` 与 `initWithData:options:` 混了会让对象「建得出来但没数据」，`performRequests` 返回 0 且不给原因；③某个 `sel_registerName` 漏绑（值为 0）时 `objc_msgSend` 直接打到地址 0 崩进程。另外 Vision 不调 `setRecognitionLanguages:` 就按英文认，中文全变乱码（`internal/ocr`、`cmd/ocrprobe`）。
 
+34. **自动同步退避只限 ticker 自动轮，且不重建 ticker**：`runSync` 失败时累加连续失败计数并把下一轮允许时刻写进 atomic，成功清零；`StartAutoSync` 的 ticker 保持基础节拍、每拍先比对「下次允许时刻」，未到就跳过本轮——别改成退避后 `ticker.Reset`/重建，否则和看门狗 `CheckSyncStuck` 的节拍判断打架。手动同步与实时推送（`RequestRealtimeSync`）不查退避闸，保证恢复时复制即尝试。错误日志节流（`logfile.Throttle` + `ErrorSignature`：取首行、把数字归一成 `#` 再哈希）只影响日志，`setSyncStatus` 底栏状态必须每次新鲜写入。
+
 ## 每轮收尾
 
 - `go test ./...` 全绿、`go vet ./...` 无新告警
