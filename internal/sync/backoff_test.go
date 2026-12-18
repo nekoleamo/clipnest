@@ -31,3 +31,14 @@ func TestNextDelay(t *testing.T) {
 		t.Errorf("NextDelay(-1, %s) = %s，期望 base", base, got)
 	}
 }
+
+// TestNextDelayNeverBelowBase 非实时模式基础节拍（默认 30min）大于退避阶梯时，
+// 失败后的间隔不得短于 base。
+func TestNextDelayNeverBelowBase(t *testing.T) {
+	base := 30 * time.Minute
+	for _, fail := range []int{1, 2, 3, 4, 99} {
+		if got := NextDelay(fail, base); got != base {
+			t.Errorf("NextDelay(%d, %s) = %s，应返回 base", fail, base, got)
+		}
+	}
+}

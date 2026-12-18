@@ -285,16 +285,23 @@ func (m *skipLogMeter) Allow(key string) bool {
 				m.th.Forget(k)
 			}
 		}
-		// 窗口内短时间涌入大量新 key 时也强制淘汰，确保条目数有界。
-		for k := range m.keys {
-			if len(m.keys) <= skipLogMaxKeys {
+		// 窗口内短时间涌入大量新 key 时也强制淘汰：按放行时刻删最旧的，确保条目数有界。
+		for len(m.keys) > skipLogMaxKeys {
+			var oldest string
+			var oldestAt time.Time
+			for k, at := range m.keys {
+				if k == key {
+					continue
+				}
+				if oldest == "" || at.Before(oldestAt) {
+					oldest, oldestAt = k, at
+				}
+			}
+			if oldest == "" {
 				break
 			}
-			if k == key {
-				continue
-			}
-			delete(m.keys, k)
-			m.th.Forget(k)
+			delete(m.keys, oldest)
+			m.th.Forget(oldest)
 		}
 	}
 	m.mu.Unlock()
@@ -302,9 +309,12 @@ func (m *skipLogMeter) Allow(key string) bool {
 }
 
 func (m *skipLogMeter) Forget(key string) {
-	m.th.Forget(key)
+	// 持 m.mu 先删 m.keys 再 Forget th：若先 Forget th 后删 m.keys，
+	// 与并发 Allow（先 th.Allow 再锁 m.mu 写 m.keys）交错时，
+	// 可能出现 th 里留了条目而 m.keys 失去追踪，逃出条目上限。
 	m.mu.Lock()
 	delete(m.keys, key)
+	m.th.Forget(key)
 	m.mu.Unlock()
 }
 
