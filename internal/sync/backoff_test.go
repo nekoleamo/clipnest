@@ -72,7 +72,7 @@ func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
 		if !m.Allow(key) {
 			t.Fatalf("新 key %s 首次应放行", key)
 		}
-		time.Sleep(time.Microsecond) // 让放行时刻单调，最旧淘汰可断言
+		time.Sleep(time.Millisecond) // 1ms 间隔，避免低精度时钟下放行时刻并列导致淘汰不确定
 	}
 
 	// m.keys 有界
@@ -140,5 +140,45 @@ func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
 	}
 	if !m.Allow(fresh) {
 		t.Fatal("Delete 后重新 Allow 应放行")
+	}
+}
+
+// TestSkipLogMeterExpiredSweep 覆盖超限 Allow 时的「过期清扫」分支：
+// 窗口极短，先灌满上限个 key，等它们全部过期，再加第 skipLogMaxKeys+1 个 key
+// 触发清扫，断言旧 key 在 m.keys 与 th 两表均被清掉。
+func TestSkipLogMeterExpiredSweep(t *testing.T) {
+	m := newSkipLogMeter(time.Nanosecond)
+	for i := 0; i < skipLogMaxKeys; i++ {
+		if !m.Allow(fmt.Sprintf("old-%04d", i)) {
+			t.Fatalf("新 key 首次应放行 old-%04d", i)
+		}
+	}
+	time.Sleep(time.Millisecond) // 1ms >> 1ns 窗口，确保旧条目全部过期
+
+	const fresh = "fresh-after-expire"
+	if !m.Allow(fresh) {
+		t.Fatal("新 key 首次应放行")
+	}
+	m.mu.Lock()
+	keysLen := len(m.keys)
+	_, freshInKeys := m.keys[fresh]
+	m.mu.Unlock()
+	if keysLen != 1 || !freshInKeys {
+		t.Fatalf("过期清扫后 m.keys 应只剩新 key，实际 len=%d fresh=%v", keysLen, freshInKeys)
+	}
+	if _, ok := m.Load(fresh); !ok {
+		t.Fatal("新 key 应留在 th 表")
+	}
+	for _, i := range []int{0, skipLogMaxKeys - 1} {
+		key := fmt.Sprintf("old-%04d", i)
+		m.mu.Lock()
+		_, inKeys := m.keys[key]
+		m.mu.Unlock()
+		if inKeys {
+			t.Errorf("过期 key %s 应被清出 m.keys", key)
+		}
+		if _, ok := m.Load(key); ok {
+			t.Errorf("过期 key %s 应被 Forget 出 th", key)
+		}
 	}
 }
