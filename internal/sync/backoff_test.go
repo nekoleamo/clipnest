@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -32,13 +33,112 @@ func TestNextDelay(t *testing.T) {
 	}
 }
 
-// TestNextDelayNeverBelowBase 非实时模式基础节拍（默认 30min）大于退避阶梯时，
-// 失败后的间隔不得短于 base。
+// TestNextDelayNeverBelowBase 非实时模式基础节拍大于退避阶梯时，
+// 失败后的间隔不得短于 base；base 落在阶梯之间时按 max(base, 阶梯) 取。
 func TestNextDelayNeverBelowBase(t *testing.T) {
-	base := 30 * time.Minute
-	for _, fail := range []int{1, 2, 3, 4, 99} {
-		if got := NextDelay(fail, base); got != base {
-			t.Errorf("NextDelay(%d, %s) = %s，应返回 base", fail, base, got)
+	cases := []struct {
+		base time.Duration
+		fail int
+		want time.Duration
+	}{
+		// base 大于全部阶梯：一律退化为 base
+		{30 * time.Minute, 1, 30 * time.Minute},
+		{30 * time.Minute, 2, 30 * time.Minute},
+		{30 * time.Minute, 3, 30 * time.Minute},
+		{30 * time.Minute, 4, 30 * time.Minute},
+		{30 * time.Minute, 99, 30 * time.Minute},
+		// base 落在 30s 与 2min 之间
+		{time.Minute, 1, time.Minute},
+		{time.Minute, 2, 2 * time.Minute},
+		// base 落在 30s 阶梯与 2min 之间（大于 30s）
+		{40 * time.Second, 1, 40 * time.Second},
+		{40 * time.Second, 2, 2 * time.Minute},
+	}
+	for _, c := range cases {
+		if got := NextDelay(c.fail, c.base); got != c.want {
+			t.Errorf("NextDelay(%d, %s) = %s，期望 %s", c.fail, c.base, got, c.want)
 		}
+	}
+}
+
+// TestSkipLogMeterBoundedAndOldestEviction 灌入超过上限的 key：两表都有界、
+// 按最旧优先淘汰，再 Allow 后 Delete 验证 m.keys 与 th 同步清空。
+// （本卡 scope 只含 backoff_test.go 不含 sync_test.go，skipLogMeter 的覆盖用例放这里。）
+func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
+	const total = skipLogMaxKeys + 8
+	m := newSkipLogMeter(time.Hour)
+	for i := 0; i < total; i++ {
+		key := fmt.Sprintf("k-%04d", i)
+		if !m.Allow(key) {
+			t.Fatalf("新 key %s 首次应放行", key)
+		}
+		time.Sleep(time.Microsecond) // 让放行时刻单调，最旧淘汰可断言
+	}
+
+	// m.keys 有界
+	m.mu.Lock()
+	keysLen := len(m.keys)
+	m.mu.Unlock()
+	if keysLen != skipLogMaxKeys {
+		t.Fatalf("m.keys 应有界 %d，实际 %d", skipLogMaxKeys, keysLen)
+	}
+	// th 表也有界：所有灌入的 key 里只剩上限那么多
+	thLen := 0
+	for i := 0; i < total; i++ {
+		if _, ok := m.Load(fmt.Sprintf("k-%04d", i)); ok {
+			thLen++
+		}
+	}
+	if thLen != skipLogMaxKeys {
+		t.Fatalf("th 表应有界 %d，实际 %d", skipLogMaxKeys, thLen)
+	}
+
+	// 最旧的前 8 个被淘汰：两表都应查不到
+	for i := 0; i < total-skipLogMaxKeys; i++ {
+		key := fmt.Sprintf("k-%04d", i)
+		m.mu.Lock()
+		_, inKeys := m.keys[key]
+		m.mu.Unlock()
+		if inKeys {
+			t.Errorf("最旧 key %s 应被淘汰出 m.keys", key)
+		}
+		if _, ok := m.Load(key); ok {
+			t.Errorf("最旧 key %s 应被淘汰出 th", key)
+		}
+	}
+	// 边界与最新 key 仍在两表，且 th 仍节流
+	for _, i := range []int{total - skipLogMaxKeys, total - 1} {
+		key := fmt.Sprintf("k-%04d", i)
+		m.mu.Lock()
+		_, inKeys := m.keys[key]
+		m.mu.Unlock()
+		if !inKeys {
+			t.Errorf("较新的 key %s 不应被淘汰出 m.keys", key)
+		}
+		if _, ok := m.Load(key); !ok {
+			t.Errorf("较新的 key %s 不应被淘汰出 th", key)
+		}
+		if m.Allow(key) {
+			t.Errorf("仍在窗口内的 %s 再次 Allow 应被节流", key)
+		}
+	}
+
+	// Allow 后 Delete：两张表同步清空，随后可重新放行
+	const fresh = "fresh-key"
+	if !m.Allow(fresh) {
+		t.Fatal("新 key 首次应放行")
+	}
+	m.Delete(fresh)
+	m.mu.Lock()
+	_, inKeys := m.keys[fresh]
+	m.mu.Unlock()
+	if inKeys {
+		t.Error("Delete 后 m.keys 应清空")
+	}
+	if _, ok := m.Load(fresh); ok {
+		t.Error("Delete 后 th 条目应清空")
+	}
+	if !m.Allow(fresh) {
+		t.Fatal("Delete 后重新 Allow 应放行")
 	}
 }
