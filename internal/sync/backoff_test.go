@@ -67,17 +67,27 @@ func TestNextDelayNeverBelowBase(t *testing.T) {
 func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
 	const total = skipLogMaxKeys + 8
 	m := newSkipLogMeter(time.Hour)
+	// 逐个记下每个 key 的放行时刻：不锚定具体下标（粗粒度时钟下相邻时刻可能并列，
+	// 并列跨淘汰边界时淘汰集合有随机性），改为断言「淘汰集的最晚时刻 ≤ 留存集的最早时刻」。
+	stamps := make(map[string]time.Time, total)
 	for i := 0; i < total; i++ {
 		key := fmt.Sprintf("k-%04d", i)
 		if !m.Allow(key) {
 			t.Fatalf("新 key %s 首次应放行", key)
 		}
-		time.Sleep(time.Millisecond) // 1ms 间隔，避免低精度时钟下放行时刻并列导致淘汰不确定
+		m.mu.Lock()
+		stamps[key] = m.keys[key] // 新 key 刚放行必然在表内（淘汰跳过 key 自身）
+		m.mu.Unlock()
+		time.Sleep(time.Millisecond) // 尽量拉开放行时刻，降低并列跨边界的概率
 	}
 
 	// m.keys 有界
 	m.mu.Lock()
 	keysLen := len(m.keys)
+	kept := make(map[string]time.Time, len(m.keys))
+	for k, at := range m.keys {
+		kept[k] = at
+	}
 	m.mu.Unlock()
 	if keysLen != skipLogMaxKeys {
 		t.Fatalf("m.keys 应有界 %d，实际 %d", skipLogMaxKeys, keysLen)
@@ -93,20 +103,28 @@ func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
 		t.Fatalf("th 表应有界 %d，实际 %d", skipLogMaxKeys, thLen)
 	}
 
-	// 最旧的前 8 个被淘汰：两表都应查不到
-	for i := 0; i < total-skipLogMaxKeys; i++ {
+	// 被淘汰的 8 个：两表都应查不到，且其最早留存时刻不早于任何淘汰时刻
+	var maxEvicted time.Time
+	for i := 0; i < total; i++ {
 		key := fmt.Sprintf("k-%04d", i)
-		m.mu.Lock()
-		_, inKeys := m.keys[key]
-		m.mu.Unlock()
-		if inKeys {
-			t.Errorf("最旧 key %s 应被淘汰出 m.keys", key)
+		if _, inKept := kept[key]; inKept {
+			continue
+		}
+		if at := stamps[key]; at.After(maxEvicted) {
+			maxEvicted = at
 		}
 		if _, ok := m.Load(key); ok {
-			t.Errorf("最旧 key %s 应被淘汰出 th", key)
+			t.Errorf("被淘汰 key %s 应查不到 th", key)
 		}
 	}
-	// 边界与最新 key 仍在两表，且 th 仍节流
+	if len(kept) == skipLogMaxKeys {
+		for k, keptAt := range kept {
+			if maxEvicted.After(keptAt) {
+				t.Errorf("最旧淘汰违背年龄序：淘汰 key 时刻 %s 晚于留存 key %s 的时刻 %s", maxEvicted, k, keptAt)
+			}
+		}
+	}
+	// 最新 key 仍在两表，且 th 仍节流
 	for _, i := range []int{total - skipLogMaxKeys, total - 1} {
 		key := fmt.Sprintf("k-%04d", i)
 		m.mu.Lock()
@@ -169,7 +187,8 @@ func TestSkipLogMeterExpiredSweep(t *testing.T) {
 	if _, ok := m.Load(fresh); !ok {
 		t.Fatal("新 key 应留在 th 表")
 	}
-	for _, i := range []int{0, skipLogMaxKeys - 1} {
+	// 全量断言 512 个旧 key 在两表都被清掉（与 m.keys 侧 len==1 的全量断言对称）
+	for i := 0; i < skipLogMaxKeys; i++ {
 		key := fmt.Sprintf("old-%04d", i)
 		m.mu.Lock()
 		_, inKeys := m.keys[key]
