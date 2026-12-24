@@ -124,8 +124,10 @@ func TestSkipLogMeterBoundedAndOldestEviction(t *testing.T) {
 			}
 		}
 	}
-	// 最新 key 仍在两表，且 th 仍节流
-	for _, i := range []int{total - skipLogMaxKeys, total - 1} {
+	// 最新 key 必在两表，且 th 仍节流
+	// （边界 key k-0008 不能硬编码断言：并列跨淘汰边界时淘汰集合随机，k-0008 可能被淘汰；
+	// 年龄序与两边表条数已在上面严格断言）
+	for _, i := range []int{total - 1} {
 		key := fmt.Sprintf("k-%04d", i)
 		m.mu.Lock()
 		_, inKeys := m.keys[key]
