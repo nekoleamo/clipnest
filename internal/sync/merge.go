@@ -113,6 +113,10 @@ type SyncReport struct {
 	Endpoint string
 }
 
+// syncTimeGlob 与 model.TimeLayout 同形状的 GLOB 模式，用来在 SQL 里挑出「时间戳格式非法」的行。
+// 脏时间戳字典序可能小于 since（如 "0000"），只靠 >= 永远选不出来，归一化分支就成死代码。
+const syncTimeGlob = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z"
+
 // ExportChanges 导出「自 since 之后变化」的条目与墓碑；since 为 nil 表示全量。
 func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 	sinceAt := ""
@@ -124,7 +128,8 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 			i.use_count, i.pinned, i.favorite, i.note, g.name, i.sensitive, i.created_at, i.updated_at, i.meta_at
 		FROM items i LEFT JOIN groups g ON g.id = i.group_id
 		WHERE i.updated_at >= ? OR i.meta_at >= ?
-		ORDER BY i.updated_at, i.id`, sinceAt, sinceAt)
+			OR i.updated_at NOT GLOB ? OR (i.meta_at <> '' AND i.meta_at NOT GLOB ?)
+		ORDER BY i.updated_at, i.id`, sinceAt, sinceAt, syncTimeGlob, syncTimeGlob)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +218,7 @@ func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
 		sinceAt = *since
 	}
 	rows, err := db.Query(`SELECT sid, name, body, created_at, updated_at, meta_at, ifnull(deleted_at, '')
-		FROM snippets WHERE meta_at >= ? ORDER BY meta_at, id`, sinceAt)
+		FROM snippets WHERE meta_at >= ? OR meta_at NOT GLOB ? ORDER BY meta_at, id`, sinceAt, syncTimeGlob)
 	if err != nil {
 		return nil, err
 	}

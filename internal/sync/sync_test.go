@@ -1205,13 +1205,17 @@ func TestDirtyLocalUpdatedAtSanitized(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := model.ContentHash(model.KindText, "脏时间戳条目")
+	var createdAt string
+	if err := dbB.QueryRow("SELECT created_at FROM items WHERE id = ?", res.ID).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
 	dirty := func() {
 		if _, err := dbB.Exec("UPDATE items SET updated_at = ?, meta_at = ? WHERE id = ?", "9999", "9999", res.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	dirty()
-	// 导出：脏时间戳不静默丢包，归一化成合法值再发（对端拒收脏值）
+	// 导出：脏时间戳不静默丢包，按规则归一化再发（updated_at 退回合法 created_at，meta_at 退回 updated_at）
 	ch, err := ExportChanges(dbB, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1222,8 +1226,9 @@ func TestDirtyLocalUpdatedAtSanitized(t *testing.T) {
 			continue
 		}
 		found = true
-		if !validSyncTime(c.Item.UpdatedAt) || !validSyncTime(c.Item.MetaAt) {
-			t.Fatalf("导出应把脏时间戳归一化为合法值: %+v", c.Item)
+		if c.Item.UpdatedAt != createdAt || c.Item.MetaAt != createdAt || c.Item.CreatedAt != createdAt {
+			t.Fatalf("导出归一化应退回 created_at=%q，得 updated=%q meta=%q created=%q",
+				createdAt, c.Item.UpdatedAt, c.Item.MetaAt, c.Item.CreatedAt)
 		}
 	}
 	if !found {
@@ -1276,12 +1281,16 @@ func TestDirtyLocalSnippetMetaAtSanitized(t *testing.T) {
 	if _, err := b.Exec("UPDATE snippets SET meta_at = ? WHERE id = ?", "9999", id); err != nil {
 		t.Fatal(err)
 	}
+	var createdAt, updatedAt string
+	if err := b.QueryRow("SELECT created_at, updated_at FROM snippets WHERE id = ?", id).Scan(&createdAt, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
 	ch, err := ExportSnippets(b, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ch) != 1 || !validSyncTime(ch[0].MetaAt) {
-		t.Fatalf("脏 meta_at 的片段应归一化后导出: %+v", ch)
+	if len(ch) != 1 || ch[0].MetaAt != updatedAt || ch[0].CreatedAt != createdAt {
+		t.Fatalf("脏 meta_at 的片段应归一化退回 updated_at=%q，得 %+v", updatedAt, ch)
 	}
 	sid := ""
 	if err := b.QueryRow("SELECT sid FROM snippets WHERE id = ?", id).Scan(&sid); err != nil {
@@ -1310,6 +1319,54 @@ func TestDirtyLocalSnippetMetaAtSanitized(t *testing.T) {
 	}
 	if len(ch) != 1 || ch[0].Body != "新正文" {
 		t.Fatalf("修复后的片段应能正常导出: %+v", ch)
+	}
+}
+
+// TestDirtyTimestampBelowSinceStillExported 脏时间戳字典序可能小于 since（如 "0000"）：
+// 只靠 >= 过滤永远选不出来（归一化分支成死代码），SQL 必须带「非合法格式」旁路。
+func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
+	dbB := openDB(t)
+	res, err := db.Upsert(dbB, model.NewText("小于 since 的脏值"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := model.ContentHash(model.KindText, "小于 since 的脏值")
+	if _, err := dbB.Exec("UPDATE items SET updated_at = ?, meta_at = ? WHERE id = ?", "0000", "0000", res.ID); err != nil {
+		t.Fatal(err)
+	}
+	since := "2026-01-01T00:00:00.000Z"
+	ch, err := ExportChanges(dbB, &since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := false
+	for _, c := range ch {
+		if c.Op == "upsert" && c.Item != nil && c.Item.ContentHash == hash {
+			hit = true
+			if !validSyncTime(c.Item.UpdatedAt) || !validSyncTime(c.Item.MetaAt) {
+				t.Fatalf("导出的脏值应已归一化: %+v", c.Item)
+			}
+		}
+	}
+	if !hit {
+		t.Fatalf("字典序小于 since 的脏时间戳条目应被选出来导出，实际 %+v", ch)
+	}
+
+	// 片段同理
+	b := openDB(t)
+	id, err := db.CreateSnippet(b, "脏片段", "正文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec("UPDATE snippets SET meta_at = ? WHERE id = ?", "0000", id); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := ExportSnippets(b, &since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sch) != 1 || !validSyncTime(sch[0].MetaAt) {
+		t.Fatalf("字典序小于 since 的脏 meta_at 片段应被选出来归一化导出: %+v", sch)
 	}
 }
 
