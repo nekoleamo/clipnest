@@ -12,7 +12,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
+	"clipnest/internal/model"
 	"github.com/google/uuid"
 )
 
@@ -29,6 +31,7 @@ var migrations = []func(*sql.Tx) error{
 	migrateV6,
 	sqlMigration(v7),
 	migrateV8,
+	migrateV9,
 }
 
 // sqlMigration 把一段 SQL 变成一个迁移步骤。
@@ -247,6 +250,106 @@ func migrateV8(tx *sql.Tx) error {
 		`INSERT INTO items_fts(items_fts) VALUES ('rebuild')`,
 	} {
 		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// v9：修复升级前遗留的脏时间戳（如 "9999"）。脏值会让条目永久压住更新/删除，
+// 且每轮都被当成「有变化」重发（对端整条拒收）。
+//
+// 规则：主时间轴（items.updated_at / snippets.meta_at）非法 → 退回合法 created_at，否则用当前时间；
+// 其余时间列非法（非空）→ 退回已归一化的主时间轴；脏墓碑 deleted_at → 归一到纪元（最老墓碑，不误删条目）。
+func migrateV9(tx *sql.Tx) error {
+	now := model.Now()
+	valid := func(s string) bool {
+		_, err := time.Parse(model.TimeLayout, s)
+		return err == nil
+	}
+	// fixRow 归一化 (created_at, 主时间轴, meta_at)；返回新三元组与是否改动。
+	fixRow := func(ca, axis, ma string) (string, string, string, bool) {
+		na, nb, nc := ca, axis, ma
+		if !valid(axis) {
+			if valid(ca) {
+				nb = ca
+			} else {
+				nb = now
+			}
+		}
+		if ca != "" && !valid(ca) {
+			na = nb
+		}
+		if ma != "" && !valid(ma) {
+			nc = nb
+		}
+		return na, nb, nc, na != ca || nb != axis || nc != ma
+	}
+
+	type fix struct {
+		id      int64
+		a, b, c string
+	}
+	repair := func(sel, upd string) error {
+		rows, err := tx.Query(sel)
+		if err != nil {
+			return err
+		}
+		var fixes []fix
+		for rows.Next() {
+			var id int64
+			var ca, axis, ma string
+			if err := rows.Scan(&id, &ca, &axis, &ma); err != nil {
+				rows.Close()
+				return err
+			}
+			if na, nb, nc, changed := fixRow(ca, axis, ma); changed {
+				fixes = append(fixes, fix{id, na, nb, nc})
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, f := range fixes {
+			if _, err := tx.Exec(upd, f.a, f.b, f.c, f.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := repair("SELECT id, created_at, updated_at, meta_at FROM items",
+		"UPDATE items SET created_at = ?, updated_at = ?, meta_at = ? WHERE id = ?"); err != nil {
+		return err
+	}
+	if err := repair("SELECT id, created_at, meta_at, updated_at FROM snippets",
+		"UPDATE snippets SET created_at = ?, meta_at = ?, updated_at = ? WHERE id = ?"); err != nil {
+		return err
+	}
+
+	// 墓碑：脏 deleted_at 归一到纪元（保持「比任何合法条目都老」的语义，不误删复活条目）。
+	trows, err := tx.Query("SELECT content_hash, deleted_at FROM tombstones")
+	if err != nil {
+		return err
+	}
+	var badHashes []string
+	for trows.Next() {
+		var h, at string
+		if err := trows.Scan(&h, &at); err != nil {
+			trows.Close()
+			return err
+		}
+		if !valid(at) {
+			badHashes = append(badHashes, h)
+		}
+	}
+	trows.Close()
+	if err := trows.Err(); err != nil {
+		return err
+	}
+	for _, h := range badHashes {
+		if _, err := tx.Exec("UPDATE tombstones SET deleted_at = ? WHERE content_hash = ?",
+			"1970-01-01T00:00:00.000Z", h); err != nil {
 			return err
 		}
 	}

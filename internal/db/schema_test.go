@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"clipnest/internal/model"
 )
 
 func tableExists(t *testing.T, db *sql.DB, name string) bool {
@@ -326,6 +329,89 @@ func TestUpgradeFromV6AddsSnippetsAndOCR(t *testing.T) {
 
 // TestOpenKeepsDatabasePrivate 库与 WAL/SHM 必须是 0600：里面是整份剪贴板历史，
 // 而且驱动自己建的 WAL 走 umask，升级前留下的文件还可能是 0644。
+// TestMigrateV9RepairsDirtyTimestamps v9：升级前落库的脏时间戳（如 "9999"）一次性修成合法值，
+// 否则条目会永久压住更新/删除且每轮被当「有变化」重发。
+func TestMigrateV9RepairsDirtyTimestamps(t *testing.T) {
+	database, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	if err := tune(database); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	// 条目 1：updated_at/meta_at 脏，created_at 合法 → 退回 created_at
+	if _, err := database.Exec(`INSERT INTO items(content_hash, kind, content, created_at, updated_at, meta_at)
+		VALUES ('h1','text','a','2026-01-01T00:00:00.000Z','9999','9999')`); err != nil {
+		t.Fatal(err)
+	}
+	// 条目 2：三个时间全脏 → 用修复时刻
+	if _, err := database.Exec(`INSERT INTO items(content_hash, kind, content, created_at, updated_at, meta_at)
+		VALUES ('h2','text','b','x','9999','9999')`); err != nil {
+		t.Fatal(err)
+	}
+	// 片段：meta_at 脏、created_at 合法 → 退回 created_at
+	if _, err := database.Exec(`INSERT INTO snippets(sid, name, body, created_at, updated_at, meta_at)
+		VALUES ('s1','n','b','2026-01-01T00:00:00.000Z','2026-02-01T00:00:00.000Z','9999')`); err != nil {
+		t.Fatal(err)
+	}
+	// 墓碑：deleted_at 脏 → 归一到纪元
+	if _, err := database.Exec(`INSERT INTO tombstones(content_hash, deleted_at) VALUES ('h3','9999')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("PRAGMA user_version = 8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatalf("v9 迁移失败：%v", err)
+	}
+	valid := func(s string) bool {
+		_, err := time.Parse(model.TimeLayout, s)
+		return err == nil
+	}
+	for _, h := range []string{"h1", "h2"} {
+		var ca, ua, ma string
+		if err := database.QueryRow("SELECT created_at, updated_at, meta_at FROM items WHERE content_hash = ?", h).Scan(&ca, &ua, &ma); err != nil {
+			t.Fatal(err)
+		}
+		if !valid(ca) || !valid(ua) || !valid(ma) {
+			t.Fatalf("%s 时间戳应全部合法：%q %q %q", h, ca, ua, ma)
+		}
+	}
+	var ua1 string
+	if err := database.QueryRow("SELECT updated_at FROM items WHERE content_hash = 'h1'").Scan(&ua1); err != nil {
+		t.Fatal(err)
+	}
+	if ua1 != "2026-01-01T00:00:00.000Z" {
+		t.Fatalf("h1.updated_at 应退回 created_at，得 %q", ua1)
+	}
+	var ca2, ua2, ma2 string
+	if err := database.QueryRow("SELECT created_at, updated_at, meta_at FROM items WHERE content_hash = 'h2'").Scan(&ca2, &ua2, &ma2); err != nil {
+		t.Fatal(err)
+	}
+	if ca2 != ua2 || ua2 != ma2 {
+		t.Fatalf("全脏条目应统一成同一个修复时刻：%q %q %q", ca2, ua2, ma2)
+	}
+	var sm string
+	if err := database.QueryRow("SELECT meta_at FROM snippets WHERE sid = 's1'").Scan(&sm); err != nil {
+		t.Fatal(err)
+	}
+	if sm != "2026-01-01T00:00:00.000Z" {
+		t.Fatalf("片段 meta_at 应退回 created_at，得 %q", sm)
+	}
+	var td string
+	if err := database.QueryRow("SELECT deleted_at FROM tombstones WHERE content_hash = 'h3'").Scan(&td); err != nil {
+		t.Fatal(err)
+	}
+	if td != "1970-01-01T00:00:00.000Z" {
+		t.Fatalf("脏墓碑应归一到纪元，得 %q", td)
+	}
+}
+
 func TestOpenKeepsDatabasePrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "clipnest.db")
 	// 模拟「升级前就存在的 0644 库」：先正常建一个，再把权限改回 0644 重新打开

@@ -151,9 +151,22 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 		item.Pinned, item.Favorite, item.Sensitive = pinned != 0, favorite != 0, sens != 0
 		if !validSyncTime(item.UpdatedAt) || (item.CreatedAt != "" && !validSyncTime(item.CreatedAt)) ||
 			(item.MetaAt != "" && !validSyncTime(item.MetaAt)) {
-			// 升级前落库的脏时间戳：对端会整条拒收，且每轮都命中 since 条件重发刷屏
-			Logf("SYNC export skip bad item timestamp updated_len=%d meta_len=%d", len(item.UpdatedAt), len(item.MetaAt))
-			continue
+			// 升级前遗留的脏时间戳（正常已被 v9 迁移修好）：不静默丢包（否则条目永久不可同步），
+			// 归一化成合法值再发：updated_at 退回合法 created_at，否则用当前时间；其余退回 updated_at。
+			Logf("SYNC export sanitize bad item timestamp updated_len=%d meta_len=%d", len(item.UpdatedAt), len(item.MetaAt))
+			if !validSyncTime(item.UpdatedAt) {
+				if validSyncTime(item.CreatedAt) {
+					item.UpdatedAt = item.CreatedAt
+				} else {
+					item.UpdatedAt = Now()
+				}
+			}
+			if item.CreatedAt != "" && !validSyncTime(item.CreatedAt) {
+				item.CreatedAt = item.UpdatedAt
+			}
+			if item.MetaAt != "" && !validSyncTime(item.MetaAt) {
+				item.MetaAt = item.UpdatedAt
+			}
 		}
 		out = append(out, Change{Op: "upsert", Item: &item})
 	}
@@ -218,8 +231,21 @@ func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
 		c.Deleted = deleted != ""
 		if !validSyncTime(c.MetaAt) || (c.CreatedAt != "" && !validSyncTime(c.CreatedAt)) ||
 			(c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt)) {
-			Logf("SYNC export skip bad snippet timestamp meta_len=%d", len(c.MetaAt))
-			continue
+			// 同条目：脏时间戳归一化再发，不静默丢包。
+			Logf("SYNC export sanitize bad snippet timestamp meta_len=%d", len(c.MetaAt))
+			if !validSyncTime(c.MetaAt) {
+				if validSyncTime(c.UpdatedAt) {
+					c.MetaAt = c.UpdatedAt
+				} else {
+					c.MetaAt = Now()
+				}
+			}
+			if c.CreatedAt != "" && !validSyncTime(c.CreatedAt) {
+				c.CreatedAt = c.MetaAt
+			}
+			if c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt) {
+				c.UpdatedAt = c.MetaAt
+			}
 		}
 		out = append(out, c)
 	}
