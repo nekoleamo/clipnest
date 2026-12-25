@@ -4,6 +4,7 @@
 package logfile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,7 +34,11 @@ func Open(path string, max int64) (*Writer, error) {
 		return nil, err
 	}
 	if st, err := os.Stat(path); err == nil && st.Size() > max {
-		rotate(path)
+		if err := rotate(path); err != nil {
+			return nil, err
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("检查日志文件 %s: %w", path, err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
@@ -41,11 +46,21 @@ func Open(path string, max int64) (*Writer, error) {
 	}
 	// OpenFile 的 mode 只在新建时生效：已装机的 0644 文件不会自动收紧，补一次 chmod。
 	// 日志里会出现主机名、共享路径、设备名与用户文本，不该让本机别的账号读到。
-	_ = f.Chmod(fileMode)
+	// 收紧失败不能吞（与 db.tightenFiles 同口径）：权限没收进去等于裸着。
+	if err := chmodLog(f.Name(), fileMode); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("收紧日志权限 %s: %w", path, err)
+	}
 	// 升级前留下的 .1 要等下次轮转（2MB）才会碰到，里面装着更早的搜索词/口令段：
 	// 打开时顺手收紧一次，别让它一直裸着。
 	if fi, err := os.Stat(path + ".1"); err == nil && fi.Mode().Perm()&0o077 != 0 {
-		_ = os.Chmod(path+".1", fileMode)
+		if err := chmodLog(path+".1", fileMode); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("收紧日志权限 %s.1: %w", path, err)
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		f.Close()
+		return nil, fmt.Errorf("检查日志文件 %s.1: %w", path, err)
 	}
 	w.f = f
 	if st, err := f.Stat(); err == nil {
@@ -89,12 +104,17 @@ func (w *Writer) reopen() error {
 		_ = w.f.Close()
 		w.f = nil
 	}
-	rotate(w.path)
+	if err := rotate(w.path); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return err
 	}
-	_ = f.Chmod(fileMode)
+	if err := chmodLog(f.Name(), fileMode); err != nil {
+		f.Close()
+		return fmt.Errorf("收紧日志权限 %s: %w", w.path, err)
+	}
 	w.f = f
 	w.size = 0
 	return nil
@@ -103,16 +123,31 @@ func (w *Writer) reopen() error {
 // rotate 把当前文件挪成 .1（旧的 .1 直接丢弃，只留一份历史）。
 //
 // rename 会连权限一起继承：老文件的 0644 会跟着变成 clipnest.log.1，所以这里补一次 chmod。
-func rotate(path string) {
+func rotate(path string) error {
 	if _, err := os.Stat(path); err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("检查日志文件 %s: %w", path, err)
 	}
 	old := path + ".1"
-	_ = os.Remove(old)
-	if err := os.Rename(path, old); err == nil {
-		_ = os.Chmod(old, fileMode)
+	if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("清理旧日志 %s: %w", old, err)
 	}
+	if err := os.Rename(path, old); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("轮转日志 %s: %w", path, err)
+	}
+	if err := chmodLog(old, fileMode); err != nil {
+		return fmt.Errorf("收紧日志权限 %s: %w", old, err)
+	}
+	return nil
 }
+
+// chmodLog 便于测试注入失败（默认 os.Chmod）。
+var chmodLog = os.Chmod
 
 // fileMode 是日志文件权限：0600，与 settings.json / sync.json 等其余持久化保持一致。
 const fileMode os.FileMode = 0o600
@@ -135,10 +170,15 @@ func Clip(s string, max int) string {
 }
 
 // sanitizeControl 把控制字符转成可见的转义串（日志单行纪律）。
+// isLogControl 单行纪律覆盖的范围：C0、DEL、C1（0x80~0x9f）与 Unicode 行分隔符 U+2028/U+2029。
+func isLogControl(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029
+}
+
 func sanitizeControl(s string) string {
 	needs := false
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if isLogControl(r) {
 			needs = true
 			break
 		}
@@ -157,8 +197,12 @@ func sanitizeControl(s string) string {
 		case '\t':
 			b.WriteString(`\t`)
 		default:
-			if r < 0x20 || r == 0x7f {
-				fmt.Fprintf(&b, `\x%02x`, r)
+			if isLogControl(r) {
+				if r <= 0xff {
+					fmt.Fprintf(&b, `\x%02x`, r)
+				} else {
+					fmt.Fprintf(&b, `\u%04x`, r)
+				}
 			} else {
 				b.WriteRune(r)
 			}

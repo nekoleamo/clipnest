@@ -159,7 +159,7 @@ func (a *App) runSync(loud bool) {
 			report.BlobsPushed, report.BlobsPulled)
 	}
 	// 实时模式下「什么都没变」就不吐状態，免得每 5 秒闪一下；
-	// 被拒的条目（kind 未知 / 图片 content 不是哈希）必须让用户看见，否则就是「同步没报错但东西没了」
+	// 被拒的条目（kind 未知、content_hash 不一致或图片 content 不是哈希）必须让用户看见，否则就是「同步没报错但东西没了」
 	if loud || report.Pushed > 0 || applied > 0 || report.Applied.Rejected > 0 {
 		status := fmt.Sprintf("✅ %s · 推 %d / 拉 %d（改动 %d）",
 			report.Endpoint, report.Pushed, report.Pulled, applied)

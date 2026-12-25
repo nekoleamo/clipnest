@@ -220,7 +220,7 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 		}
 		report.Applied.merge(applied)
 		if applied.Rejected > 0 {
-			Logf("SYNC rejected %d 条外来条目（kind 未知或图片 content 不是哈希）", applied.Rejected)
+			Logf("SYNC rejected %d 条外来条目（kind 未知、content_hash 不一致或图片 content 不是哈希）", applied.Rejected)
 		}
 		// 片段是独立的一段：按 sid 对齐、meta_at 更新的那份说了算
 		if len(pkg.Snippets) > 0 {
@@ -430,7 +430,7 @@ func pushBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content len=%d", len(change.Item.Content))
+			Logf("SYNC blob push skip bad content len=%d", len(change.Item.Content))
 			continue
 		}
 		// 已经在远端的就别再传一遍：图片条目每改一次备注/置顶都会进增量，
@@ -464,7 +464,7 @@ func pullBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content len=%d", len(change.Item.Content))
+			Logf("SYNC blob pull skip bad content len=%d", len(change.Item.Content))
 			continue
 		}
 		origin := p.ImageOrigin(hash)

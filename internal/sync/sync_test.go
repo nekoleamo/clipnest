@@ -1033,3 +1033,28 @@ func TestSaveConfigKeepsRootPrivate(t *testing.T) {
 		t.Fatalf("数据根权限 %o，应当 0700", perm)
 	}
 }
+
+// TestApplyChangesRejectsBadTombstoneHash 对端塞脏 content_hash 进 delete 变更：
+// 只收 64 位小写 hex，不合格式按 Skipped 计数，绝不写进 tombstones。
+func TestApplyChangesRejectsBadTombstoneHash(t *testing.T) {
+	conn := openDB(t)
+	rep, err := ApplyChanges(conn, []Change{
+		{Op: "delete", ContentHash: "../not-a-hash", DeletedAt: "2026-12-25 00:00:00"},
+		{Op: "delete", ContentHash: strings.Repeat("A", 64), DeletedAt: "2026-12-25 00:00:00"},
+		{Op: "delete", ContentHash: strings.Repeat("0", 64), DeletedAt: "2026-12-25 00:00:00"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 条脏哈希被闸门拒（Skipped）+ 1 条合法墓碑但本地无该条目（也 Skipped）
+	if rep.Skipped != 3 || rep.Rejected != 0 {
+		t.Fatalf("脏墓碑应被拒且不入库，得 %+v", rep)
+	}
+	var n int
+	if err := conn.QueryRow("SELECT count(*) FROM tombstones").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("tombstones 应只有 1 条合法墓碑，得 %d", n)
+	}
+}

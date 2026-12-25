@@ -297,6 +297,13 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 				report.Skipped++
 			}
 		case "delete":
+			// 墓碑的 content_hash 与条目同一道格式闸门：只收 64 位小写 hex，
+			// 避免对端塞脏键进 tombstones（不是自身产出的格式就不是有效墓碑）。
+			if !validContentHash(change.ContentHash) {
+				Logf("SYNC merge reject bad tombstone content_hash len=%d", len(change.ContentHash))
+				report.Skipped++
+				continue
+			}
 			ok, err := applyTombstone(tx, change.ContentHash, change.DeletedAt)
 			if err != nil {
 				return report, err
@@ -418,6 +425,21 @@ func tombstoneOf(tx *sql.Tx, hash string) (string, bool, error) {
 		return "", false, nil
 	}
 	return deletedAt, err == nil, err
+}
+
+// validContentHash 与系统自己产出的 content_hash 同格式：64 位小写十六进制（blake3 32B）。
+func validContentHash(h string) bool {
+	if len(h) != 64 {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // applyTombstone 墓碑晚于本地条目的更新时间就删；返回是否真删了。

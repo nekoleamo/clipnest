@@ -1,6 +1,7 @@
 package logfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,5 +197,32 @@ func TestClipSanitizesControlChars(t *testing.T) {
 	}
 	if Clip("short", 64) != "short" {
 		t.Fatal("无控制字符的短串不该被改")
+	}
+}
+
+// TestClipSanitizesC1AndLineSeparators 单行纪律覆盖 C1 与 Unicode 行分隔符。
+func TestClipSanitizesC1AndLineSeparators(t *testing.T) {
+	raw := "a\u0085b\u2028c\u2029d"
+	got := Clip(raw, 200)
+	if strings.ContainsAny(got, "\u0085\u2028\u2029") {
+		t.Fatalf("C1/行分隔符残留：%q", got)
+	}
+	if !strings.Contains(got, `\x85`) || !strings.Contains(got, `\u2028`) {
+		t.Fatalf("应转成可见转义串：%q", got)
+	}
+}
+
+// TestOpenFailsWhenChmodFails 收紧日志权限失败要报错（与 db 侧同口径，不能吞）。
+func TestOpenFailsWhenChmodFails(t *testing.T) {
+	orig := chmodLog
+	chmodLog = func(string, os.FileMode) error { return errors.New("chmod 被拒") }
+	defer func() { chmodLog = orig }()
+	w, err := Open(filepath.Join(t.TempDir(), "x.log"), 1<<20)
+	if err == nil {
+		w.Close()
+		t.Fatal("chmod 失败时 Open 应当报错")
+	}
+	if !strings.Contains(err.Error(), "收紧日志权限") {
+		t.Fatalf("错误信息应指出收紧失败：%v", err)
 	}
 }

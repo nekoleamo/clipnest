@@ -3,6 +3,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -62,6 +63,8 @@ func tightenFiles(path string) error {
 			if err := chmodFile(f, 0o600); err != nil {
 				return fmt.Errorf("收紧库文件权限 %s: %w", f, err)
 			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("检查库文件 %s: %w", f, err)
 		}
 	}
 	return nil
