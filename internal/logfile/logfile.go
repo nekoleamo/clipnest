@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -120,7 +121,9 @@ const fileMode os.FileMode = 0o600
 //
 // 这类字符串可能来自同步包或备份（单包上限 64MB），直接 %q 能写出几十 MB 的单行日志，
 // 把轮转里的历史冲掉；截断按 rune 退到边界，别切出半个汉字。
+// 控制字符先转可见转义（\n/\r/\t/\xNN）：同步包里的换行能把一条日志伪造成两条。
 func Clip(s string, max int) string {
+	s = sanitizeControl(s)
 	if len(s) <= max {
 		return s
 	}
@@ -129,6 +132,39 @@ func Clip(s string, max int) string {
 		cut--
 	}
 	return fmt.Sprintf("%s…（共 %d 字节）", s[:cut], len(s))
+}
+
+// sanitizeControl 把控制字符转成可见的转义串（日志单行纪律）。
+func sanitizeControl(s string) string {
+	needs := false
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 // String 方便日志里报自己（测试用）。

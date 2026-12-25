@@ -32,25 +32,39 @@ func Open(path string) (*sql.DB, error) {
 	}
 	// WAL / SHM 是驱动自己建的（新建 mode 管不到），升级前留下的也可能是 0644：
 	// 每次打开都收紧一次，三个文件而已，代价可以忽略。
-	tightenFiles(path)
+	// 收紧失败不能吞：权限没收进去意味着同机别的账号能读走整份剪贴板历史。
+	if err := tightenFiles(path); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := Migrate(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	tightenFiles(path) // Migrate 可能新建 WAL
+	if err := tightenFiles(path); err != nil { // Migrate 可能新建 WAL
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
+// chmodFile 便于测试注入失败（默认 os.Chmod）。
+var chmodFile = os.Chmod
+
 // tightenFiles 把库文件及其 WAL/SHM 收紧到 0600（只处理真实文件路径）。
-func tightenFiles(path string) {
+// 任一文件 chmod 失败就返回错误（不再静默吞掉）。
+func tightenFiles(path string) error {
 	if path == "" || strings.HasPrefix(path, ":memory:") {
-		return
+		return nil
 	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} {
 		if _, err := os.Stat(f); err == nil {
-			_ = os.Chmod(f, 0o600)
+			if err := chmodFile(f, 0o600); err != nil {
+				return fmt.Errorf("收紧库文件权限 %s: %w", f, err)
+			}
 		}
 	}
+	return nil
 }
 
 // OpenMemory 是测试用的内存库（已迁移）。

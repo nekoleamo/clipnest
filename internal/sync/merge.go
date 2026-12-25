@@ -75,7 +75,8 @@ type ApplyReport struct {
 	Updated  int
 	Skipped  int
 	Deleted  int
-	// Rejected 是被入口闸门拒掉的条目（kind 不认识、图片 content 不是哈希）：
+	// Rejected 是被入口闸门拒掉的条目（kind 不认识、content_hash 与 ContentHash(kind,content)
+	// 不一致、图片 content 不是哈希）：
 	// 与 Skipped 分开，否则「同步没报错但图片没了」这种会看不出来
 	Rejected int
 	// 片段单独计数（它们与条目是两套东西，混在一起看不清到底动了什么）
@@ -336,7 +337,7 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	// 对端/备份带来的 `../../x` 在这里就挡掉，别等落库之后到处再防。
 	if kind == model.KindImage {
 		if _, ok := paths.ImageHashOf(remote.Content); !ok {
-			Logf("SYNC merge reject bad image content %q", logfile.Clip(remote.Content, 64))
+			Logf("SYNC merge reject bad image content len=%d", len(remote.Content))
 			return mergedRejected, nil
 		}
 	}

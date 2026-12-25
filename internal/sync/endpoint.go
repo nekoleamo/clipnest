@@ -94,7 +94,7 @@ func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 	if at := strings.LastIndexByte(s[:end], '@'); at >= start {
 		// 批 3（2026-12-25）：手工裁剪分支（url.Parse 失败）把被切掉的 user:pass 段
 		// 按第一个 ':' 拆出 user/password 一并返回，口令不再静默丢失；含空白/控制字符
-		// → 边界不可信，返回 certain=false（CheckURLs 根儥「地址含非法字符」）。
+		// → 边界不可信，返回 certain=false（CheckURLs 会报「@ 无法确定是否属于口令段」）。
 		// 无 ':'（仅用户名）或 ':' 结尾（空口令）仍可判定：certain=true。
 		cred := s[start:at]
 		if cred == "" || strings.IndexFunc(cred, func(r rune) bool {

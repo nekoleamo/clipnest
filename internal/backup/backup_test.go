@@ -155,8 +155,9 @@ func TestImportKeepsLocalStateForExistingHash(t *testing.T) {
 	}
 }
 
-// TestImportSkipsDirtyEntries 备份与同步走同一套入口闸门：kind 不认识、图片 content
-// 不是合法哈希的条目逐条跳过并计数，不能让整份导入回滚（schema 的 CHECK 会拒脏 kind）。
+// TestImportSkipsDirtyEntries 备份与同步走同一套入口闸门：kind 不认识、content_hash 与
+// ContentHash(kind,content) 不一致、图片 content 不是合法哈希的条目逐条跳过并计数，
+// 不能让整份导入回滚（schema 的 CHECK 会拒脏 kind）。
 func TestImportSkipsDirtyEntries(t *testing.T) {
 	dst := openDB(t)
 	payload := Payload{
@@ -165,8 +166,10 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 		CreatedAt: now(),
 		Items: []Item{
 			{ContentHash: model.ContentHash(model.KindText, "正常一条"), Kind: "text", Content: "正常一条"},
-			{ContentHash: "deadbeef00", Kind: "Image", Content: "../../x.png"}, // 大小写变体绕校验
-			{ContentHash: "cafebabe00", Kind: "image", Content: "shot.png"},    // 图片 content 不是哈希
+			{ContentHash: model.ContentHash(model.KindImage, "../../x.png"), Kind: "Image",
+				Content: "../../x.png"}, // 大小写变体被 ParseKind 直接拒
+			{ContentHash: model.ContentHash(model.KindImage, "shot.png"), Kind: "image",
+				Content: "shot.png"}, // 哈希闸门已过，图片 content 不是哈希
 			{ContentHash: "feedface00", Kind: "bogus", Content: "kind 不在枚举里"},
 			{ContentHash: "ffffffff00", Kind: "text", Content: "哈希与内容不一致"}, // 契约 1
 		},

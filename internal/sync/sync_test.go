@@ -580,7 +580,7 @@ func TestPathTraversalIsBlocked(t *testing.T) {
 	// 2) 合并入口：图片条目的 content 不是合法哈希就整条跳过
 	dbB := openDB(t)
 	evil := SyncItem{
-		ContentHash: model.ContentHash(model.KindImage, "../../etc/passwd"),
+		ContentHash: model.ContentHash(model.KindImage, "../../etc/passwd.png"),
 		Kind:        string(model.KindImage),
 		Content:     "../../etc/passwd.png",
 		UseCount:    1,
@@ -600,12 +600,14 @@ func TestPathTraversalIsBlocked(t *testing.T) {
 		t.Fatalf("恶意条目进库了：%d", n)
 	}
 
-	// 3) kind 由对端控制：大小写/空白变体不能绕过图片校验，也不能以脏值落库
+	// 3) kind 由对端控制：大小写/空白变体不能绕过枚举白名单，也不能以脏值落库
+	// （用合法图片哈希作 content，确保拒收来自 ParseKind 而不是后面的图片校验）
+	const validImg = "abcdef012345.png"
 	for _, kind := range []string{"Image", "image ", "IMAGE\n", "bogus"} {
 		item := SyncItem{
-			ContentHash: model.ContentHash(model.KindImage, "../../etc/passwd"),
+			ContentHash: model.ContentHash(model.KindImage, validImg),
 			Kind:        kind,
-			Content:     "../../etc/passwd.png",
+			Content:     validImg,
 			UseCount:    1,
 			CreatedAt:   model.Now(),
 			UpdatedAt:   model.Now(),

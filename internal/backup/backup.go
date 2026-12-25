@@ -349,7 +349,8 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 			report.Skipped++
 			continue
 		}
-		// 与同步合并入口同一套闸门：kind 不在枚举里、图片 content 不是合法哈希的条目
+		// 与同步合并入口同一套闸门：kind 不在枚举里、content_hash 与 ContentHash(kind,content)
+		// 不一致、图片 content 不是合法哈希的条目
 		// 逐条跳过并计数。否则 kind 撞上 schema 的 CHECK 会让整个导入事务回滚——
 		// 一条脏数据废掉一次导入。
 		kind, kindOK := model.ParseKind(item.Kind)

@@ -178,3 +178,23 @@ func TestOpenDoesNotTouchExistingDir(t *testing.T) {
 		t.Fatalf("共享目录被改成了 %o", perm)
 	}
 }
+
+// TestClipSanitizesControlChars 控制字符转可见转义：同步包里的换行能伪造日志行。
+func TestClipSanitizesControlChars(t *testing.T) {
+	raw := "伪造\n新日志行\r\x00忽略前面\x1b[31m"
+	got := Clip(raw, 200)
+	for _, bad := range []string{"\n", "\r", "\x00", "\x1b"} {
+		if strings.ContainsRune(got, rune(bad[0])) && bad != "\x00" && bad != "\x1b" {
+			t.Fatalf("控制字符 %q 未被清洗：%q", bad, got)
+		}
+	}
+	if strings.ContainsAny(got, "\n\r\x00\x1b") {
+		t.Fatalf("控制字符残留：%q", got)
+	}
+	if !strings.Contains(got, `\n`) || !strings.Contains(got, `\x00`) {
+		t.Fatalf("应当转成可见转义串：%q", got)
+	}
+	if Clip("short", 64) != "short" {
+		t.Fatal("无控制字符的短串不该被改")
+	}
+}

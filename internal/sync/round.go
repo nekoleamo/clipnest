@@ -430,7 +430,7 @@ func pushBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content %q", logfile.Clip(change.Item.Content, 64))
+			Logf("SYNC blob skip bad content len=%d", len(change.Item.Content))
 			continue
 		}
 		// 已经在远端的就别再传一遍：图片条目每改一次备注/置顶都会进增量，
@@ -464,7 +464,7 @@ func pullBlobs(transport Transport, db *sql.DB, p paths.Paths, changes []Change)
 		}
 		hash, ok := paths.ImageHashOf(change.Item.Content)
 		if !ok {
-			Logf("SYNC blob skip bad content %q", logfile.Clip(change.Item.Content, 64))
+			Logf("SYNC blob skip bad content len=%d", len(change.Item.Content))
 			continue
 		}
 		origin := p.ImageOrigin(hash)

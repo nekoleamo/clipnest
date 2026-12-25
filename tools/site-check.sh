@@ -133,12 +133,17 @@ check_hero([strip_media(css)], '媒体查询之外')
 
 # 窄屏也要有英文档，否则手机上英文标题会用中文尺寸
 def blocks_after(text, marker):
-    """取某个断点（marker）后面**所有**规则体：同断点可以写好几处，层叠后写的才生效。"""
+    """取某个断点（marker）后面**所有**规则体：同断点可以写好几处，层叠后写的才生效。
+
+    匹配对空白容错（与 rule_bodies 同口径）：`@media(max-width:880px)` 这类写法
+    （无空格、换行）与标准写法等价，字面匹配会漏掉真正生效的规则。"""
     out, cursor = [], 0
+    pat = re.compile(re.escape(marker).replace('\\ ', r'\s*'))
     while True:
-        i = text.find(marker, cursor)
-        if i == -1:
+        m = pat.search(text, cursor)
+        if m is None:
             return out
+        i = m.end()
         j = text.find('{', i)
         if j == -1:
             return out
