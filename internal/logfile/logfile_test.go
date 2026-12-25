@@ -226,3 +226,30 @@ func TestOpenFailsWhenChmodFails(t *testing.T) {
 		t.Fatalf("错误信息应指出收紧失败：%v", err)
 	}
 }
+
+// TestReopenFailureKeepsWriterUsable rotate/chmod 失败后 Writer 仍可写（不能停在 ErrClosed）。
+func TestReopenFailureKeepsWriterUsable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.log")
+	w, err := Open(path, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.Write([]byte("123456")); err != nil {
+		t.Fatal(err)
+	}
+	orig := chmodLog
+	chmodLog = func(string, os.FileMode) error { return errors.New("chmod 被拒") }
+	defer func() { chmodLog = orig }()
+	// 这一笔会顶过上限 → 触发 reopen → chmod 失败
+	if _, err := w.Write([]byte("abc")); err == nil {
+		t.Fatal("轮转失败应当报错")
+	}
+	chmodLog = orig
+	// 失败后 Writer 仍可用（旧句柄继续追加）；不能再报 ErrClosed
+	if n, err := w.Write([]byte("ok")); err == nil && n == 2 {
+		return
+	} else if errors.Is(err, os.ErrClosed) {
+		t.Fatalf("轮转失败后 Writer 停在已关闭状态: %v", err)
+	}
+}

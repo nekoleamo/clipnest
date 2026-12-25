@@ -99,11 +99,11 @@ func (w *Writer) Close() error {
 }
 
 // reopen 轮转并重开（调用方持锁）。
+//
+// 先把新文件开好再关旧句柄：rotate/OpenFile/chmod 任一失败时 w.f 仍是旧句柄（降级继续追加），
+// 否则 Writer 会停在 w.f==nil 的「已关闭」状态，后续每次 Write 都报 ErrClosed —— 一次轮转失败把整个日志打哑。
 func (w *Writer) reopen() error {
-	if w.f != nil {
-		_ = w.f.Close()
-		w.f = nil
-	}
+	old := w.f
 	if err := rotate(w.path); err != nil {
 		return err
 	}
@@ -116,6 +116,9 @@ func (w *Writer) reopen() error {
 		return fmt.Errorf("收紧日志权限 %s: %w", w.path, err)
 	}
 	w.f = f
+	if old != nil {
+		_ = old.Close()
+	}
 	w.size = 0
 	return nil
 }

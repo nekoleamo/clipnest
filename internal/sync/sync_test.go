@@ -1035,7 +1035,7 @@ func TestSaveConfigKeepsRootPrivate(t *testing.T) {
 }
 
 // TestApplyChangesRejectsBadTombstoneHash 对端塞脏 content_hash 进 delete 变更：
-// 只收 64 位小写 hex，不合格式按 Skipped 计数，绝不写进 tombstones。
+// 只收 64 位小写 hex，不合格式按 Rejected 计数（Skipped 留给合法但本地没这条），绝不写进 tombstones。
 func TestApplyChangesRejectsBadTombstoneHash(t *testing.T) {
 	conn := openDB(t)
 	rep, err := ApplyChanges(conn, []Change{
@@ -1046,9 +1046,9 @@ func TestApplyChangesRejectsBadTombstoneHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2 条脏哈希被闸门拒（Skipped）+ 1 条合法墓碑但本地无该条目（也 Skipped）
-	if rep.Skipped != 3 || rep.Rejected != 0 {
-		t.Fatalf("脏墓碑应被拒且不入库，得 %+v", rep)
+	// 2 条脏哈希被闸门拒（Rejected）+ 1 条合法墓碑但本地无该条目（Skipped）
+	if rep.Rejected != 2 || rep.Skipped != 1 {
+		t.Fatalf("脏墓碑应计 Rejected、合法无本地条目计 Skipped，得 %+v", rep)
 	}
 	var n int
 	if err := conn.QueryRow("SELECT count(*) FROM tombstones").Scan(&n); err != nil {

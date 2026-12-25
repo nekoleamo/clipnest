@@ -301,7 +301,7 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 			// 避免对端塞脏键进 tombstones（不是自身产出的格式就不是有效墓碑）。
 			if !validContentHash(change.ContentHash) {
 				Logf("SYNC merge reject bad tombstone content_hash len=%d", len(change.ContentHash))
-				report.Skipped++
+				report.Rejected++ // 脏数据拒收（与 Skipped=合法但本地无此条目 分账，否则日志/状态看不到）
 				continue
 			}
 			ok, err := applyTombstone(tx, change.ContentHash, change.DeletedAt)
