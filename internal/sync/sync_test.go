@@ -1134,8 +1134,15 @@ func TestDirtyLocalTombstoneIgnored(t *testing.T) {
 		}
 	}
 	// 收到合法墓碑时应覆盖脏值（不被 max("9999", 合法值) 保留），且能正常删掉本地条目
-	if _, err := ApplyChanges(dbB, []Change{{Op: "delete", ContentHash: hash, DeletedAt: "2026-12-26T00:00:00.000Z"}}); err != nil {
+	drep, err := ApplyChanges(dbB, []Change{{Op: "delete", ContentHash: hash, DeletedAt: "2026-12-26T00:00:00.000Z"}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if drep.Deleted != 1 {
+		t.Fatalf("合法墓碑应删掉本地条目: %+v", drep)
+	}
+	if n, _ := db.Count(dbB); n != 0 {
+		t.Fatalf("删除后条目应不存在: %d", n)
 	}
 	var kept string
 	if err := dbB.QueryRow("SELECT deleted_at FROM tombstones WHERE content_hash = ?", hash).Scan(&kept); err != nil {

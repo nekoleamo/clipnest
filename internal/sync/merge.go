@@ -487,7 +487,11 @@ func validContentHash(h string) bool {
 }
 
 // applyTombstone 墓碑时间不早于（>=）本地条目的更新时间就删（相等边界也删）；返回是否真删了。
+// 调用方 ApplyChanges 已前置 validSyncTime(deletedAt)；这里再守一道，任何非法时间戳都不落库。
 func applyTombstone(tx *sql.Tx, hash, deletedAt string) (bool, error) {
+	if !validSyncTime(deletedAt) {
+		return false, errors.New("applyTombstone: invalid deleted_at")
+	}
 	var localUpdated string
 	err := tx.QueryRow("SELECT updated_at FROM items WHERE content_hash = ?", hash).Scan(&localUpdated)
 	hasLocal := err == nil
