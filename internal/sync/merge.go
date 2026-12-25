@@ -323,6 +323,13 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 		Logf("SYNC merge reject unknown kind %q", logfile.Clip(remote.Kind, 32))
 		return mergedRejected, nil
 	}
+	// 批 3（2026-12-25）：远端给的 content_hash 不能直接当唯一键 —— 契约 1 要求
+	// content_hash == ContentHash(kind, content)。对端发 kind="text"、content="hello"、
+	// content_hash=任意值会插出一行不一致的主键（重复条目、墓碑删不掉）。
+	if h := model.ContentHash(kind, remote.Content); h != remote.ContentHash {
+		Logf("SYNC merge reject content_hash mismatch content=%q", logfile.Clip(remote.Content, 64))
+		return mergedRejected, nil
+	}
 	// 图片条目的 content 必须是合法哈希：它会拿来拼本地图片路径与远端 blob 路径。
 	// 对端/备份带来的 `../../x` 在这里就挡掉，别等落库之后到处再防。
 	if kind == model.KindImage {

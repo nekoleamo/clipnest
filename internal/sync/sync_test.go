@@ -625,6 +625,38 @@ func TestPathTraversalIsBlocked(t *testing.T) {
 	}
 }
 
+// TestMergeRejectsContentHashMismatch 批 3（2026-12-25）：契约 1 —— content_hash 必须等于
+// ContentHash(kind, content)；对端发任意哈希值不能直接落库（否则重复条目、墓碑删不掉）。
+func TestMergeRejectsContentHashMismatch(t *testing.T) {
+	dbB := openDB(t)
+	bad := SyncItem{
+		ContentHash: "not-the-real-hash-0001",
+		Kind:        string(model.KindText),
+		Content:     "hello",
+		UseCount:    1,
+		CreatedAt:   model.Now(),
+		UpdatedAt:   model.Now(),
+	}
+	rep, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &bad}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Inserted != 0 || rep.Rejected != 1 {
+		t.Fatalf("哈希不一致的条目应当被拒：%+v", rep)
+	}
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
+		t.Fatalf("哈希不一致的条目进库了：%d", n)
+	}
+	good := bad
+	good.ContentHash = model.ContentHash(model.KindText, "hello")
+	rep2, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &good}})
+	if err != nil || rep2.Inserted != 1 || rep2.Rejected != 0 {
+		t.Fatalf("正常哈希不该被拒：%+v %v", rep2, err)
+	}
+}
+
 // TestRedactURLHidesCredentials 打日志/上界面的地址不能带口令：
 // WebDAV 允许 https://user:pass@nas/dav，原样进 clipnest.log 等于口令明文落盘。
 func TestRedactURLHidesCredentials(t *testing.T) {
@@ -851,6 +883,21 @@ func TestNormalUserinfoStillBuilds(t *testing.T) {
 	}
 	if tr.user != "alice" || tr.password != "pw" {
 		t.Fatalf("userinfo 没转成 BasicAuth：%q/%q", tr.user, tr.password)
+	}
+}
+
+// TestStripUserinfoManualFallback 批 3（2026-12-25）：url.Parse 失败走手工裁剪时必须把
+// 被切掉的 user:pass 拆出来返回（口令不能静默丢失），含空格/拆不出 → certain=false。
+func TestStripUserinfoManualFallback(t *testing.T) {
+	clean, user, pass, ok := stripUserinfo("alice:secret@nas:5005/dav")
+	if !ok || clean != "nas:5005/dav" || user != "alice" || pass != "secret" {
+		t.Fatalf("手工裁剪分支没保留凭据：clean=%q user=%q pass=%q ok=%v", clean, user, pass, ok)
+	}
+	if _, _, _, ok := stripUserinfo("https://ali ce:s3cret@nas.local/dav"); ok {
+		t.Fatal("含空格的凭据段应当判不准（certain=false）")
+	}
+	if _, _, _, ok := stripUserinfo("alice@nas:5005/dav"); ok {
+		t.Fatal("拆不出 user:pass 时应判不准（certain=false）")
 	}
 }
 

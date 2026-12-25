@@ -182,8 +182,8 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("脏条目不该让整份导入失败：%v", err)
 	}
-	if report.Inserted != 1 || report.Skipped != 3 {
-		t.Fatalf("应当只进正常那条、其余 3 条跳过：%+v", report)
+	if report.Inserted != 1 || report.Skipped != 0 || report.Rejected != 3 {
+		t.Fatalf("应当只进正常那条、其余 3 条拒收：%+v", report)
 	}
 	if n, err := db.Count(dst); err != nil {
 		t.Fatal(err)

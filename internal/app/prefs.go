@@ -473,8 +473,12 @@ func (a *App) prefsView(c *ui.Context) {
 									} else if report, err := backup.Import(a.Store.DB, path, f.passphrase); err != nil {
 										f.status = "❌ 导入失败：" + err.Error()
 									} else {
-										f.status = fmt.Sprintf("✅ 导入 %d 条（跳过 %d）来自 %s",
+										status := fmt.Sprintf("✅ 导入 %d 条（跳过 %d）来自 %s",
 											report.Inserted, report.Skipped, baseName(path))
+										if report.Rejected > 0 {
+											status += fmt.Sprintf(" · 拒 %d", report.Rejected)
+										}
+										f.status = status
 										a.Refresh()
 									}
 								}

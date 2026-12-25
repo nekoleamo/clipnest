@@ -28,9 +28,13 @@ import (
 	"github.com/google/uuid"
 
 	clipdb "clipnest/internal/db"
+	"clipnest/internal/logfile"
 	"clipnest/internal/model"
 	"clipnest/internal/paths"
 )
+
+// Logf 是日志出口，宿主可替换（默认丢弃，测试不吵）。
+var Logf = func(format string, args ...any) {}
 
 // 容器参数。
 const (
@@ -107,6 +111,7 @@ type Snippet struct {
 type ImportReport struct {
 	Inserted        int
 	Skipped         int
+	Rejected        int
 	GroupsInserted  int
 	SnippetsAdded   int
 	SnippetsSkipped int
@@ -349,12 +354,14 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 		// 一条脏数据废掉一次导入。
 		kind, kindOK := model.ParseKind(item.Kind)
 		if !kindOK {
-			report.Skipped++
+			report.Rejected++
+			Logf("BACKUP import reject unknown kind %q", logfile.Clip(item.Kind, 32))
 			continue
 		}
 		if kind == model.KindImage {
 			if _, ok := paths.ImageHashOf(item.Content); !ok {
-				report.Skipped++
+				report.Rejected++
+				Logf("BACKUP import reject bad image content %q", logfile.Clip(item.Content, 64))
 				continue
 			}
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"clipnest/internal/app"
+	"clipnest/internal/backup"
 	"clipnest/internal/clip"
 	"clipnest/internal/logfile"
 	"clipnest/internal/paste"
@@ -40,6 +41,7 @@ func main() {
 	setupLogFile(p)
 	store.Logf = log.Printf
 	settings.Logf = log.Printf
+	backup.Logf = log.Printf
 	clipsync.Logf = log.Printf
 	clipsync.SetThumbnailWriter(store.WriteThumbnail)
 
