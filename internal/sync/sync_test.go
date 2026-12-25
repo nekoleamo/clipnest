@@ -1254,20 +1254,12 @@ func TestDirtyLocalUpdatedAtSanitized(t *testing.T) {
 	if !found {
 		t.Fatal("脏时间戳条目应被归一化后导出，不能丢包")
 	}
+	// 导出是只读的：不回写落库（写回后若推送失败、归一化值又早于 lastExport 就永远发不出去）
 	if err := dbB.QueryRow("SELECT updated_at, meta_at FROM items WHERE id = ?", res.ID).Scan(&gotUpdated, &gotMeta); err != nil {
 		t.Fatal(err)
 	}
-	if gotUpdated != createdAt || gotMeta != createdAt {
-		t.Fatalf("导出归一化应回写落库：updated=%q meta=%q，期望 created_at=%q", gotUpdated, gotMeta, createdAt)
-	}
-	// 回写后不再命中「非合法格式」旁路：since 晚于修复值时不再重发
-	future := "2099-01-01T00:00:00.000Z"
-	ch, err = ExportChanges(dbB, &future)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ch) != 0 {
-		t.Fatalf("回写后脏行不该再被每轮重发: %+v", ch)
+	if gotUpdated != "9999" || gotMeta != "9999" {
+		t.Fatalf("导出不该改库：updated=%q meta=%q", gotUpdated, gotMeta)
 	}
 
 	// 再弄脏一次：合法墓碑必须能删掉（脏值不能永久压住删除）
@@ -1330,19 +1322,12 @@ func TestDirtyLocalSnippetMetaAtSanitized(t *testing.T) {
 	if len(ch) != 1 || ch[0].MetaAt != updatedAt {
 		t.Fatalf("脏 meta_at 的片段应归一化退回 updated_at=%q，得 %+v", updatedAt, ch)
 	}
+	// 导出只读，不回写落库
 	if err := b.QueryRow("SELECT meta_at FROM snippets WHERE id = ?", id).Scan(&gotMeta); err != nil {
 		t.Fatal(err)
 	}
-	if gotMeta != updatedAt {
-		t.Fatalf("片段归一化应回写落库：meta_at=%q，期望 %q", gotMeta, updatedAt)
-	}
-	future := "2099-01-01T00:00:00.000Z"
-	ch, err = ExportSnippets(b, &future)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ch) != 0 {
-		t.Fatalf("回写后脏片段不该再被重发: %+v", ch)
+	if gotMeta != "9999" {
+		t.Fatalf("导出不该改库：meta_at=%q", gotMeta)
 	}
 }
 
@@ -1401,6 +1386,33 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	}
 	if len(sch) != 1 || sch[0].MetaAt != updatedAt {
 		t.Fatalf("snippets 归一化应退回 updated_at=%q，得 %+v", updatedAt, sch)
+	}
+
+	// 只脏 created_at（updated_at 合法但早于 since）：同样要被旁路选出来导出
+	c := openDB(t)
+	cres, err := db.Upsert(c, model.NewText("只脏 created_at"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec("UPDATE items SET created_at = ? WHERE id = ?", "0000", cres.ID); err != nil {
+		t.Fatal(err)
+	}
+	chash := model.ContentHash(model.KindText, "只脏 created_at")
+	cch, err := ExportChanges(c, &since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chit := false
+	for _, chg := range cch {
+		if chg.Op == "upsert" && chg.Item != nil && chg.Item.ContentHash == chash {
+			chit = true
+			if chg.Item.CreatedAt != chg.Item.UpdatedAt {
+				t.Fatalf("created_at 应归一化退回 updated_at=%q，得 %q", chg.Item.UpdatedAt, chg.Item.CreatedAt)
+			}
+		}
+	}
+	if !chit {
+		t.Fatalf("只脏 created_at 的行应被选出来导出，实际 %+v", cch)
 	}
 }
 

@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"clipnest/internal/db"
 	"clipnest/internal/model"
@@ -214,11 +216,12 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 
 func TestDefaultNameHasTimestampAndSuffix(t *testing.T) {
 	name := DefaultName()
-	if len(name) != len("clipnest-20060102-150405.cnbak") {
-		t.Fatalf("文件名：%s", name)
+	m := regexp.MustCompile(`^clipnest-(\d{8}-\d{6})\.cnbak$`).FindStringSubmatch(name)
+	if m == nil {
+		t.Fatalf("文件名格式：%s", name)
 	}
-	if name[len(name)-6:] != ".cnbak" {
-		t.Fatalf("后缀：%s", name)
+	if _, err := time.Parse("20060102-150405", m[1]); err != nil {
+		t.Fatalf("时间戳段不可解析（%s）：%v", m[1], err)
 	}
 }
 
