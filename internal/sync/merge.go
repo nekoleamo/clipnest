@@ -117,6 +117,12 @@ type SyncReport struct {
 // 脏时间戳字典序可能小于 since（如 "0000"），只靠 >= 永远选不出来，归一化分支就成死代码。
 const syncTimeGlob = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z"
 
+// timeFix 是导出时归一化后要回写落库的时间戳（id = items.content_hash / snippets.sid）。
+type timeFix struct {
+	id      string
+	a, b, c string // created_at, updated_at, meta_at
+}
+
 // ExportChanges 导出「自 since 之后变化」的条目与墓碑；since 为 nil 表示全量。
 func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 	sinceAt := ""
@@ -136,6 +142,7 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 	defer rows.Close()
 
 	var out []Change
+	var fixes []timeFix
 	for rows.Next() {
 		var (
 			item                   SyncItem
@@ -172,11 +179,20 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 			if item.MetaAt != "" && !validSyncTime(item.MetaAt) {
 				item.MetaAt = item.UpdatedAt
 			}
+			// 修好的值回写落库：脏行只被修一次，不再每轮命中「非合法格式」旁路重发
+			fixes = append(fixes, timeFix{item.ContentHash, item.CreatedAt, item.UpdatedAt, item.MetaAt})
 		}
 		out = append(out, Change{Op: "upsert", Item: &item})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	rows.Close()
+	for _, f := range fixes {
+		if _, err := db.Exec("UPDATE items SET created_at = ?, updated_at = ?, meta_at = ? WHERE content_hash = ?",
+			f.a, f.b, f.c, f.id); err != nil {
+			return nil, err
+		}
 	}
 
 	// 用 >= 而不是 >：上界是导出前取的 exportedAt，同一毫秒内的改动会正好落在边界上；
@@ -225,6 +241,7 @@ func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
 	defer rows.Close()
 
 	var out []SnippetChange
+	var sfixes []timeFix
 	for rows.Next() {
 		var (
 			c       SnippetChange
@@ -251,10 +268,21 @@ func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
 			if c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt) {
 				c.UpdatedAt = c.MetaAt
 			}
+			sfixes = append(sfixes, timeFix{c.SID, c.CreatedAt, c.UpdatedAt, c.MetaAt})
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for _, f := range sfixes {
+		if _, err := db.Exec("UPDATE snippets SET created_at = ?, updated_at = ?, meta_at = ? WHERE sid = ?",
+			f.a, f.b, f.c, f.id); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ApplySnippets 合并对端的片段增量：按 sid 对齐，meta_at 更新的那份说了算。
