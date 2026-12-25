@@ -80,7 +80,10 @@ func TestExportImportRoundTripsItemsAndGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gid, _ := group.LastInsertId()
+	gid, err := group.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := db.Upsert(src, model.NewText("要备份的文本"))
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +109,9 @@ func TestExportImportRoundTripsItemsAndGroups(t *testing.T) {
 	if report.Inserted != 2 || report.Skipped != 0 || report.GroupsInserted != 1 {
 		t.Fatalf("导入报告：%+v", report)
 	}
-	if n, _ := db.Count(dst); n != 2 {
+	if n, err := db.Count(dst); err != nil {
+		t.Fatal(err)
+	} else if n != 2 {
 		t.Fatalf("导入后条数：%d", n)
 	}
 	// 列表用的正文前缀与字数要在导入路径上也补上（否则面板里正文空、字数 0）
@@ -132,16 +137,24 @@ func TestExportImportRoundTripsItemsAndGroups(t *testing.T) {
 
 func TestImportKeepsLocalStateForExistingHash(t *testing.T) {
 	src := openDB(t)
-	res, _ := db.Upsert(src, model.NewText("同一个内容"))
+	res, err := db.Upsert(src, model.NewText("同一个内容"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	yes := true
-	_ = db.UpdateMeta(src, res.ID, db.MetaPatch{Pinned: &yes})
+	if err := db.UpdateMeta(src, res.ID, db.MetaPatch{Pinned: &yes}); err != nil {
+		t.Fatal(err)
+	}
 	blob, err := ExportBytes(src, "pw")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	dst := openDB(t)
-	local, _ := db.Upsert(dst, model.NewText("同一个内容"))
+	local, err := db.Upsert(dst, model.NewText("同一个内容"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	report, err := ImportBytes(dst, blob, "pw")
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +162,10 @@ func TestImportKeepsLocalStateForExistingHash(t *testing.T) {
 	if report.Skipped != 1 {
 		t.Fatalf("应跳过已有条目：%+v", report)
 	}
-	item, _, _ := db.Get(dst, local.ID)
+	item, _, err := db.Get(dst, local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if item.Pinned {
 		t.Fatal("导入不该覆盖本地元数据")
 	}
@@ -258,7 +274,9 @@ func TestBackupRoundtripWithSnippets(t *testing.T) {
 	if _, err := ImportBytes(dst2, sealed, "pw"); err != nil {
 		t.Fatalf("老包导入应当成功：%v", err)
 	}
-	if n, _ := db.CountSnippets(dst2); n != 0 {
+	if n, err := db.CountSnippets(dst2); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("老包不该带出片段：%d", n)
 	}
 }

@@ -149,6 +149,12 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 		item.Width = nullableInt(width)
 		item.Height = nullableInt(height)
 		item.Pinned, item.Favorite, item.Sensitive = pinned != 0, favorite != 0, sens != 0
+		if !validSyncTime(item.UpdatedAt) || (item.CreatedAt != "" && !validSyncTime(item.CreatedAt)) ||
+			(item.MetaAt != "" && !validSyncTime(item.MetaAt)) {
+			// 升级前落库的脏时间戳：对端会整条拒收，且每轮都命中 since 条件重发刷屏
+			Logf("SYNC export skip bad item timestamp updated_len=%d meta_len=%d", len(item.UpdatedAt), len(item.MetaAt))
+			continue
+		}
 		out = append(out, Change{Op: "upsert", Item: &item})
 	}
 	if err := rows.Err(); err != nil {
@@ -210,6 +216,11 @@ func ExportSnippets(db *sql.DB, since *string) ([]SnippetChange, error) {
 			return nil, err
 		}
 		c.Deleted = deleted != ""
+		if !validSyncTime(c.MetaAt) || (c.CreatedAt != "" && !validSyncTime(c.CreatedAt)) ||
+			(c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt)) {
+			Logf("SYNC export skip bad snippet timestamp meta_len=%d", len(c.MetaAt))
+			continue
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -257,6 +268,11 @@ func ApplySnippets(db *sql.DB, changes []SnippetChange) (ApplyReport, error) {
 		case err != nil:
 			return report, err
 		default:
+			// 本地 meta_at 也可能是升级前遗留的脏值（如 "9999"）：不校验直接比会让远端永远更新不进来
+			if localAt != "" && !validSyncTime(localAt) {
+				Logf("SYNC merge sanitize bad local snippet meta_at len=%d", len(localAt))
+				localAt = ""
+			}
 			if c.MetaAt <= localAt {
 				report.Skipped++ // 本地这份不旧，别用旧数据盖回去
 				continue
@@ -425,6 +441,16 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	if remote.UseCount > uses {
 		uses = remote.UseCount
 	}
+	// 本地 updated_at/meta_at 也可能是升级前遗留的脏值（如 "9999"）：不校验直接比会让远端永远
+	// 更新不进来（本地永久不可更新）。脏值按「最早」处理（空串），让远端合法值胜出并覆盖。
+	if !validSyncTime(localUpdated) {
+		Logf("SYNC merge sanitize bad local updated_at len=%d", len(localUpdated))
+		localUpdated = ""
+	}
+	if localMeta != "" && !validSyncTime(localMeta) {
+		Logf("SYNC merge sanitize bad local meta_at len=%d", len(localMeta))
+		localMeta = ""
+	}
 	// 谁更新：内容/使用看 updated_at，元数据看 meta_at，取两者里更晚的那个比
 	if freshAt(remote.UpdatedAt, remote.MetaAt) <= freshAt(localUpdated, localMeta) {
 		if uses != localUses {
@@ -522,7 +548,8 @@ func applyTombstone(tx *sql.Tx, hash, deletedAt string) (bool, error) {
 			}
 		}
 	}
-	if hasLocal && localUpdated <= deletedAt {
+	// 本地 updated_at 是脏值（升级前遗留）不能挡住合法墓碑，否则条目永久不可删。
+	if hasLocal && (!validSyncTime(localUpdated) || localUpdated <= deletedAt) {
 		if _, err := tx.Exec("DELETE FROM items WHERE content_hash = ?", hash); err != nil {
 			return false, err
 		}

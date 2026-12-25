@@ -175,7 +175,9 @@ func TestMergeIsIdempotent(t *testing.T) {
 	if second.Inserted != 0 || second.Skipped != 1 {
 		t.Fatalf("重复合并应全部跳过：%+v", second)
 	}
-	if n, _ := db.Count(dbB); n != 1 {
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 1 {
 		t.Fatalf("条数：%d", n)
 	}
 }
@@ -183,7 +185,10 @@ func TestMergeIsIdempotent(t *testing.T) {
 // use_count 取两边最大值：多次拉取不会膨胀。
 func TestUseCountTakesMaximum(t *testing.T) {
 	dbB := openDB(t)
-	local, _ := db.Upsert(dbB, model.NewText("使用次数"))
+	local, err := db.Upsert(dbB, model.NewText("使用次数"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Touch(dbB, local.ID); err != nil { // 本地 2 次
 		t.Fatal(err)
 	}
@@ -203,7 +208,10 @@ func TestUseCountTakesMaximum(t *testing.T) {
 	if report.Updated != 1 {
 		t.Fatalf("应更新 use_count：%+v", report)
 	}
-	item, _, _ := db.Get(dbB, local.ID)
+	item, _, err := db.Get(dbB, local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if item.UseCount != 5 {
 		t.Fatalf("use_count 应为 5，得 %d", item.UseCount)
 	}
@@ -212,7 +220,10 @@ func TestUseCountTakesMaximum(t *testing.T) {
 	if _, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &remote}}); err != nil {
 		t.Fatal(err)
 	}
-	item, _, _ = db.Get(dbB, local.ID)
+	item, _, err = db.Get(dbB, local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if item.UseCount != 5 {
 		t.Fatalf("重复合并后 use_count 应仍是 5，得 %d", item.UseCount)
 	}
@@ -221,8 +232,14 @@ func TestUseCountTakesMaximum(t *testing.T) {
 // 墓碑传播：B 上删了，A 拉到后也删；且不会被旧数据复活。
 func TestTombstoneDeletesAndBlocksResurrection(t *testing.T) {
 	dbA := openDB(t)
-	res, _ := db.Upsert(dbA, model.NewText("将被删除"))
-	item, _, _ := db.Get(dbA, res.ID)
+	res, err := db.Upsert(dbA, model.NewText("将被删除"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, _, err := db.Get(dbA, res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := item.ContentHash
 	updatedAt := item.UpdatedAt
 
@@ -234,7 +251,9 @@ func TestTombstoneDeletesAndBlocksResurrection(t *testing.T) {
 	if report.Deleted != 1 {
 		t.Fatalf("应删掉：%+v", report)
 	}
-	if _, ok, _ := db.Get(dbA, res.ID); ok {
+	if _, ok, err := db.Get(dbA, res.ID); err != nil {
+		t.Fatal(err)
+	} else if ok {
 		t.Fatal("条目还在")
 	}
 
@@ -253,7 +272,9 @@ func TestTombstoneDeletesAndBlocksResurrection(t *testing.T) {
 	if again.Inserted != 0 {
 		t.Fatalf("墓碑应挡住复活：%+v", again)
 	}
-	if n, _ := db.Count(dbA); n != 0 {
+	if n, err := db.Count(dbA); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("条数：%d", n)
 	}
 }
@@ -402,7 +423,10 @@ func TestSnippetSyncPropagates(t *testing.T) {
 	if report.SnippetsInserted != 1 {
 		t.Fatalf("B 上没插入：%+v", report)
 	}
-	list, _ := db.ListSnippets(b, "")
+	list, err := db.ListSnippets(b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(list) != 1 || list[0].Name != "会议模板" {
 		t.Fatalf("B 上的片段：%+v", list)
 	}
@@ -426,7 +450,10 @@ func TestSnippetSyncPropagates(t *testing.T) {
 	if report.SnippetsUpdated != 1 {
 		t.Fatalf("B 上没更新：%+v", report)
 	}
-	list, _ = db.ListSnippets(b, "")
+	list, err = db.ListSnippets(b, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(list) != 1 || list[0].Name != "会议模板 v2" {
 		t.Fatalf("改名没传过去：%+v", list)
 	}
@@ -446,14 +473,18 @@ func TestSnippetSyncPropagates(t *testing.T) {
 	if report.SnippetsDeleted != 1 {
 		t.Fatalf("删除没传播：%+v", report)
 	}
-	if list, _ := db.ListSnippets(b, ""); len(list) != 0 {
+	if list, err := db.ListSnippets(b, ""); err != nil {
+		t.Fatal(err)
+	} else if len(list) != 0 {
 		t.Fatalf("B 上还看得到已删片段：%+v", list)
 	}
 	// 再用旧数据回灌一次：不能复活
 	if _, err := ApplySnippets(b, changes[:1]); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := db.ListSnippets(b, ""); len(list) != 0 {
+	if list, err := db.ListSnippets(b, ""); err != nil {
+		t.Fatal(err)
+	} else if len(list) != 0 {
 		t.Fatalf("已删的片段被旧数据复活了：%+v", list)
 	}
 }
@@ -1038,8 +1069,14 @@ func TestSaveConfigKeepsRootPrivate(t *testing.T) {
 // 且相等时间戳的旧数据同样被墓碑挡住（deletedAt >= remote.UpdatedAt）。
 func TestTombstoneBoundaryEqualTimestamps(t *testing.T) {
 	dbB := openDB(t)
-	res, _ := db.Upsert(dbB, model.NewText("边界相等"))
-	item, _, _ := db.Get(dbB, res.ID)
+	res, err := db.Upsert(dbB, model.NewText("边界相等"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, _, err := db.Get(dbB, res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := item.ContentHash
 	rep, err := ApplyChanges(dbB, []Change{{Op: "delete", ContentHash: hash, DeletedAt: item.UpdatedAt}})
 	if err != nil {
@@ -1081,7 +1118,9 @@ func TestMergeRejectsBadTimestamps(t *testing.T) {
 	if rep.Rejected != 1 || rep.Inserted != 0 {
 		t.Fatalf("非法 updated_at 应被拒收: %+v", rep)
 	}
-	if n, _ := db.Count(dbB); n != 0 {
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("非法时间戳条目进库了: %d", n)
 	}
 	// 片段同样校验 meta_at / created_at / updated_at
@@ -1102,7 +1141,9 @@ func TestMergeRejectsBadTimestamps(t *testing.T) {
 	if srep2.Rejected != 1 {
 		t.Fatalf("片段缺 created_at/updated_at 应被拒收: %+v", srep2)
 	}
-	if n, _ := db.CountSnippets(dbB); n != 0 {
+	if n, err := db.CountSnippets(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("被拒片段进库了: %d", n)
 	}
 }
@@ -1141,7 +1182,9 @@ func TestDirtyLocalTombstoneIgnored(t *testing.T) {
 	if drep.Deleted != 1 {
 		t.Fatalf("合法墓碑应删掉本地条目: %+v", drep)
 	}
-	if n, _ := db.Count(dbB); n != 0 {
+	if n, err := db.Count(dbB); err != nil {
+		t.Fatal(err)
+	} else if n != 0 {
 		t.Fatalf("删除后条目应不存在: %d", n)
 	}
 	var kept string
@@ -1150,6 +1193,91 @@ func TestDirtyLocalTombstoneIgnored(t *testing.T) {
 	}
 	if kept != "2026-12-26T00:00:00.000Z" {
 		t.Fatalf("合法墓碑应覆盖脏 deleted_at，得 %q", kept)
+	}
+}
+
+// TestDirtyLocalUpdatedAtSanitized 本地 items.updated_at / meta_at 是升级前遗留的脏值（如 "9999"）：
+// 不能每轮被导出重发、不能让远端永远更新不进来、也不能挡住合法墓碑删除。
+func TestDirtyLocalUpdatedAtSanitized(t *testing.T) {
+	dbB := openDB(t)
+	res, err := db.Upsert(dbB, model.NewText("脏时间戳条目"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := model.ContentHash(model.KindText, "脏时间戳条目")
+	dirty := func() {
+		if _, err := dbB.Exec("UPDATE items SET updated_at = ?, meta_at = ? WHERE id = ?", "9999", "9999", res.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirty()
+	// 导出：脏时间戳的条目不导出（对端会整条拒收）
+	ch, err := ExportChanges(dbB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range ch {
+		if c.Op == "upsert" && c.Item != nil && c.Item.ContentHash == hash {
+			t.Fatalf("导出不应包含脏 updated_at 的条目: %+v", c)
+		}
+	}
+	// 远端合法值应当胜出（脏值不能永久压住更新），并把本地时间戳修好
+	remote := SyncItem{ContentHash: hash, Kind: string(model.KindText), Content: "脏时间戳条目",
+		UseCount: 3, CreatedAt: "2026-01-01T00:00:00.000Z", UpdatedAt: "2026-01-01T00:00:00.000Z"}
+	rep, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &remote}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Updated != 1 {
+		t.Fatalf("脏本地时间戳不该挡住远端更新: %+v", rep)
+	}
+	var got string
+	if err := dbB.QueryRow("SELECT updated_at FROM items WHERE id = ?", res.ID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "2026-01-01T00:00:00.000Z" {
+		t.Fatalf("本地脏 updated_at 应被远端合法值覆盖，得 %q", got)
+	}
+	// 再弄脏一次：合法墓碑必须能删掉（脏值不能永久压住删除）
+	dirty()
+	drep, err := ApplyChanges(dbB, []Change{{Op: "delete", ContentHash: hash, DeletedAt: "2026-12-26T00:00:00.000Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drep.Deleted != 1 {
+		t.Fatalf("合法墓碑应删掉脏 updated_at 的条目: %+v", drep)
+	}
+}
+
+// TestDirtyLocalSnippetMetaAtSanitized 本地 snippets.meta_at 脏值同样不挡更新、不导出。
+func TestDirtyLocalSnippetMetaAtSanitized(t *testing.T) {
+	b := openDB(t)
+	id, err := db.CreateSnippet(b, "脏片段", "正文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec("UPDATE snippets SET meta_at = ? WHERE id = ?", "9999", id); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := ExportSnippets(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch) != 0 {
+		t.Fatalf("导出不应包含脏 meta_at 的片段: %+v", ch)
+	}
+	sid := ""
+	if err := b.QueryRow("SELECT sid FROM snippets WHERE id = ?", id).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ApplySnippets(b, []SnippetChange{{SID: sid, Name: "脏片段", Body: "新正文",
+		CreatedAt: "2026-01-01T00:00:00.000Z", UpdatedAt: "2026-01-01T00:00:00.000Z",
+		MetaAt: "2026-01-01T00:00:00.000Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.SnippetsUpdated != 1 {
+		t.Fatalf("脏本地 meta_at 不该挡住片段更新: %+v", rep)
 	}
 }
 

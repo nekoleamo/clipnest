@@ -260,7 +260,9 @@ func TestReopenRenameFailureRollsBack(t *testing.T) {
 	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
 		t.Fatalf("rename 失败后不该留下 .1: %v", err)
 	}
-	if m, _ := filepath.Glob(path + ".new-*"); len(m) != 0 {
+	if m, err := filepath.Glob(path + ".new-*"); err != nil {
+		t.Fatal(err)
+	} else if len(m) != 0 {
 		t.Fatalf("rename 失败后不该遗留临时文件: %v", m)
 	}
 	renameLog = orig
@@ -293,7 +295,9 @@ func TestReopenFailureKeepsWriterUsable(t *testing.T) {
 	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
 		t.Fatalf("轮转失败时不该留下 .1: %v", err)
 	}
-	if m, _ := filepath.Glob(path + ".new-*"); len(m) != 0 {
+	if m, err := filepath.Glob(path + ".new-*"); err != nil {
+		t.Fatal(err)
+	} else if len(m) != 0 {
 		t.Fatalf("轮转失败时不该留下 .new-* 临时文件: %v", m)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "123456" {
