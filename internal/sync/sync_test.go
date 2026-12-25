@@ -1107,6 +1107,34 @@ func TestMergeRejectsBadTimestamps(t *testing.T) {
 	}
 }
 
+// TestDirtyLocalTombstoneIgnored 本地已有脏 deleted_at 墓碑（升级前遗留）：
+// 当无墓碑处理（不挡 upsert 复活），导出时也不该传播出去。
+func TestDirtyLocalTombstoneIgnored(t *testing.T) {
+	dbB := openDB(t)
+	hash := model.ContentHash(model.KindText, "脏墓碑条目")
+	if _, err := dbB.Exec("INSERT INTO tombstones(content_hash, deleted_at) VALUES (?, ?)", hash, "9999"); err != nil {
+		t.Fatal(err)
+	}
+	item := SyncItem{ContentHash: hash, Kind: string(model.KindText), Content: "脏墓碑条目",
+		CreatedAt: "2026-01-01T00:00:00.000Z", UpdatedAt: "2026-01-01T00:00:00.000Z"}
+	rep, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &item}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Inserted != 1 {
+		t.Fatalf("脏墓碑不该挡住 upsert: %+v", rep)
+	}
+	ch, err := ExportChanges(dbB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range ch {
+		if c.Op == "delete" && c.ContentHash == hash {
+			t.Fatalf("导出不应包含脏 deleted_at 墓碑: %+v", c)
+		}
+	}
+}
+
 // TestApplyChangesRejectsBadTombstoneHash 对端塞脏 content_hash 进 delete 变更：
 // 只收 64 位小写 hex，不合格式按 Rejected 计数（Skipped 留给合法但本地没这条），绝不写进 tombstones。
 func TestApplyChangesRejectsBadTombstoneHash(t *testing.T) {

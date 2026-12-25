@@ -167,6 +167,11 @@ func ExportChanges(db *sql.DB, since *string) ([]Change, error) {
 		if err := tombs.Scan(&hash, &deletedAt); err != nil {
 			return nil, err
 		}
+		if !validSyncTime(deletedAt) {
+			// 升级前落库的脏时间戳：不导出（否则对端每轮拒收、日志刷屏，且 max() 永远修不回来）
+			Logf("SYNC export skip bad tombstone deleted_at len=%d", len(deletedAt))
+			continue
+		}
 		out = append(out, Change{Op: "delete", ContentHash: hash, DeletedAt: deletedAt})
 	}
 	return out, tombs.Err()
