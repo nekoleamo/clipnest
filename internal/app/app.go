@@ -170,8 +170,9 @@ type App struct {
 	// debounce 是实时模式下的采集防抖定时器
 	debounce *time.Timer
 	// lastSync/lastSyncVia 是最近一次成功的同步时间与入口
-	lastSync    string
-	lastSyncVia string
+	lastSync         string
+	lastSyncVia      string
+	syncLastRejected int // 上一轮的拒收计数（判断「拒收有变化」避免纯拒收轮每 5 秒刷日志）
 
 	// —— 平台 ——
 	// axPrompted 记录辅助功能提示是否已弹过（只有 macOS 会用到）

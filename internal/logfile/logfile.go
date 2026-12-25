@@ -106,22 +106,25 @@ func (w *Writer) Close() error {
 // 下次轮转还会被 Remove(.1) 连同历史一起删掉。
 func (w *Writer) reopen() error {
 	old := w.f
-	tmp := w.path + ".new"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_TRUNC, fileMode)
+	// 随机后缀临时名（0600，CreateTemp 自带）+ rename：防预置同名/符号链接被 O_TRUNC 截断
+	f, err := os.CreateTemp(filepath.Dir(w.path), filepath.Base(w.path)+".new-*")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	if err := chmodLog(tmp, fileMode); err != nil {
 		f.Close()
 		_ = os.Remove(tmp)
-		return fmt.Errorf("收紧日志权限 %s: %w", w.path, err)
+		return fmt.Errorf("收紧日志权限 %s（临时文件）: %w", tmp, err)
 	}
 	if err := rotate(w.path); err != nil {
 		f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, w.path); err != nil {
+	if err := renameLog(tmp, w.path); err != nil {
+		// rotate 已把旧 path 挪成 .1：回滚改名，否则 path 消失、旧句柄指向归档
+		_ = os.Rename(w.path+".1", w.path)
 		f.Close()
 		_ = os.Remove(tmp)
 		return err
@@ -162,8 +165,9 @@ func rotate(path string) error {
 	return nil
 }
 
-// chmodLog 便于测试注入失败（默认 os.Chmod）。
+// chmodLog / renameLog 便于测试注入失败（默认 os.Chmod / os.Rename）。
 var chmodLog = os.Chmod
+var renameLog = os.Rename
 
 // fileMode 是日志文件权限：0600，与 settings.json / sync.json 等其余持久化保持一致。
 const fileMode os.FileMode = 0o600

@@ -225,6 +225,12 @@ func ApplySnippets(db *sql.DB, changes []SnippetChange) (ApplyReport, error) {
 			report.Rejected++
 			continue
 		}
+		if !validSyncTime(c.MetaAt) || (c.CreatedAt != "" && !validSyncTime(c.CreatedAt)) ||
+			(c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt)) {
+			Logf("SYNC merge reject bad snippet timestamp meta_len=%d", len(c.MetaAt))
+			report.Rejected++
+			continue
+		}
 		var (
 			localID int64
 			localAt string
@@ -309,7 +315,7 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 			}
 			// DeletedAt 同闸门：必须能按 model.TimeLayout 解析，否则 "9999" 之类会永久压住复活，
 			// 垃圾时间戳还会经 ExportChanges 回传污染对端。
-			if _, err := time.Parse(model.TimeLayout, change.DeletedAt); err != nil {
+			if !validSyncTime(change.DeletedAt) {
 				Logf("SYNC merge reject bad tombstone deleted_at len=%d", len(change.DeletedAt))
 				report.Rejected++
 				continue
@@ -358,6 +364,13 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 			Logf("SYNC merge reject bad image content len=%d", len(remote.Content))
 			return mergedRejected, nil
 		}
+	}
+	// 时间戳必须是 model.TimeLayout：对端塞 "9999-…" 会让条目永压本机更新、永远删不掉。
+	// MetaAt 允许空（老版本载荷无此字段），CreatedAt 允许空（老载荷）。
+	if !validSyncTime(remote.UpdatedAt) || (remote.CreatedAt != "" && !validSyncTime(remote.CreatedAt)) ||
+		(remote.MetaAt != "" && !validSyncTime(remote.MetaAt)) {
+		Logf("SYNC merge reject bad timestamp updated_len=%d meta_len=%d", len(remote.UpdatedAt), len(remote.MetaAt))
+		return mergedRejected, nil
 	}
 	// 本地已经删了（墓碑更新的那条）：不要再被旧数据复活。
 	if deletedAt, ok, err := tombstoneOf(tx, remote.ContentHash); err != nil {
@@ -436,6 +449,12 @@ func tombstoneOf(tx *sql.Tx, hash string) (string, bool, error) {
 		return "", false, nil
 	}
 	return deletedAt, err == nil, err
+}
+
+// validSyncTime 对端传入的时间戳必须是 model.TimeLayout（UTC 毫秒精度）。
+func validSyncTime(s string) bool {
+	_, err := time.Parse(model.TimeLayout, s)
+	return err == nil
 }
 
 // validContentHash 与系统自己产出的 content_hash 同格式：64 位小写十六进制（blake3 32B）。

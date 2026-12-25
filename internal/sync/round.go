@@ -220,9 +220,7 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 			return report, err
 		}
 		report.Applied.merge(applied)
-		if applied.Rejected > 0 {
-			Logf("SYNC rejected %d 条外来条目/墓碑（kind 未知、content_hash 不一致/非法或图片 content 不是哈希）", applied.Rejected)
-		}
+		rejectedTotal := applied.Rejected
 		// 片段是独立的一段：按 sid 对齐、meta_at 更新的那份说了算
 		if len(pkg.Snippets) > 0 {
 			snipApplied, err := ApplySnippets(db, pkg.Snippets)
@@ -230,6 +228,10 @@ func syncRound(db *sql.DB, transport Transport, deviceID string, p paths.Paths, 
 				return report, err
 			}
 			report.Applied.merge(snipApplied)
+			rejectedTotal += snipApplied.Rejected
+		}
+		if rejectedTotal > 0 {
+			Logf("SYNC rejected %d 条外来条目/墓碑/片段（kind 未知、content_hash 不一致/非法、图片 content 不是哈希、墓碑 deleted_at 非法、upsert 缺 item、片段 sid 为空或时间戳非法）", rejectedTotal)
 		}
 		report.BlobsPulled += pullBlobs(transport, db, p, pkg.Changes)
 		// 吃起来哪一包就记到哪：下一轮不再重复下载（合并是幂等的，重复也没事，只是费流量）

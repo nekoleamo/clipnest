@@ -227,6 +227,41 @@ func TestOpenFailsWhenChmodFails(t *testing.T) {
 	}
 }
 
+// TestReopenRenameFailureRollsBack rename 临时文件失败时要回滚 rotate（path 不能消失，
+// 旧句柄仍指向原文件）；旧 .1 归档被删属于回滚代价，但新写入不能被丢进已关闭路径。
+func TestReopenRenameFailureRollsBack(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.log")
+	w, err := Open(path, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.Write([]byte("123456")); err != nil {
+		t.Fatal(err)
+	}
+	orig := renameLog
+	renameLog = func(string, string) error { return errors.New("rename 被拒") }
+	defer func() { renameLog = orig }()
+	if _, err := w.Write([]byte("abcd")); err == nil {
+		t.Fatal("reopen rename 失败应当报错")
+	}
+	// 回滚后：path 仍在（旧内容），没有 .1、没有 .new 临时文件
+	if b, err := os.ReadFile(path); err != nil || string(b) != "123456" {
+		t.Fatalf("rename 失败后 path 应保持原样: %q %v", b, err)
+	}
+	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("rename 失败后不该留下 .1: %v", err)
+	}
+	if m, _ := filepath.Glob(path + ".new-*"); len(m) != 0 {
+		t.Fatalf("rename 失败后不该遗留临时文件: %v", m)
+	}
+	renameLog = orig
+	if n, err := w.Write([]byte("abcd")); err != nil || n != 4 {
+		t.Fatalf("恢复后写入应成功: n=%d err=%v", n, err)
+	}
+}
+
 // TestReopenFailureKeepsWriterUsable rotate/chmod 失败后 Writer 仍可写（不能停在 ErrClosed），
 // 且失败时旧句柄仍在原文件（不能已经改名为 .1），恢复后能再次触发轮转成功。
 func TestReopenFailureKeepsWriterUsable(t *testing.T) {

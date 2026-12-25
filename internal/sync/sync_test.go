@@ -1054,8 +1054,43 @@ func TestTombstoneBoundaryEqualTimestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Inserted != 0 {
-		t.Fatalf("时间相等的墓碑应挡住复活: %+v", again)
+	if again.Inserted != 0 || again.Rejected != 0 || again.Skipped != 1 {
+		t.Fatalf("时间相等的墓碑应把复活当 Skipped 挡住（不是被入口闸门拒收）: %+v", again)
+	}
+	var tn int
+	if err := dbB.QueryRow("SELECT count(*) FROM tombstones WHERE content_hash = ?", hash).Scan(&tn); err != nil || tn != 1 {
+		t.Fatalf("墓碑应仍在 tombstones 表里: n=%d err=%v", tn, err)
+	}
+}
+
+// TestMergeRejectsBadTimestamps 对端塞非法时间戳（9999 之类）应按 Rejected 拒收，
+// 不能原样落库压住本机更新或永久删不掉。
+func TestMergeRejectsBadTimestamps(t *testing.T) {
+	dbB := openDB(t)
+	bad := SyncItem{
+		ContentHash: model.ContentHash(model.KindText, "坏时间戳"),
+		Kind:        string(model.KindText),
+		Content:     "坏时间戳",
+		CreatedAt:   "2026-01-01T00:00:00.000Z",
+		UpdatedAt:   "9999",
+	}
+	rep, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &bad}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Rejected != 1 || rep.Inserted != 0 {
+		t.Fatalf("非法 updated_at 应被拒收: %+v", rep)
+	}
+	if n, _ := db.Count(dbB); n != 0 {
+		t.Fatalf("非法时间戳条目进库了: %d", n)
+	}
+	// 片段同样校验 meta_at
+	srep, err := ApplySnippets(dbB, []SnippetChange{{SID: "s1", Name: "n", Body: "b", MetaAt: "2026-12-25 00:00:00"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srep.Rejected != 1 {
+		t.Fatalf("非法片段 meta_at 应被拒收: %+v", srep)
 	}
 }
 

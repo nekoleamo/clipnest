@@ -3,6 +3,7 @@ package app
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,13 +66,13 @@ func (a *App) CheckSyncStuck() bool {
 		a.syncBusy.Store(false)
 		a.syncStartedAt.Store(0)
 		a.syncPending.Store(false)
-		logf("SYNC hard stuck %s：放弃这一轮重开（常见原因：%s授权弹窗一直没人点）", elapsed.Round(time.Second), clipsync.SecretStoreName())
-		a.setSyncStatus("⚠️ 同步卡了 10 分钟，已放弃这一轮重开：可能有个" + clipsync.SecretStoreName() + "授权弹窗在等确认")
+		logf("SYNC hard stuck %s：放弃这一轮重开（%s）", elapsed.Round(time.Second), syncStuckReason())
+		a.setSyncStatus("⚠️ 同步卡了 10 分钟，已放弃这一轮重开：" + syncStuckReason())
 		return true
 	}
 	if elapsed >= SyncStuckAfter && a.syncStuckLogged.CompareAndSwap(false, true) {
-		logf("SYNC stuck %s：先不再叠加新轮次（可能在等%s授权）", elapsed.Round(time.Second), clipsync.SecretStoreName())
-		a.setSyncStatus("⚠️ 同步卡住了：可能有个" + clipsync.SecretStoreName() + "授权弹窗在等确认")
+		logf("SYNC stuck %s：先不再叠加新轮次（%s）", elapsed.Round(time.Second), syncStuckReason())
+		a.setSyncStatus("⚠️ 同步卡住了：" + syncStuckReason())
 	}
 	return false
 }
@@ -146,8 +147,12 @@ func (a *App) runSync(loud bool) {
 	syncErrorLog.Reset()
 	applied := report.Applied.Inserted + report.Applied.Updated + report.Applied.Deleted
 	// 实时模式下 5 秒一轮：只有真有变化（或入口换了）才记日志，否则日志几小时就上兆
-	moved := report.Pushed > 0 || applied > 0 || report.BlobsPushed > 0 || report.BlobsPulled > 0 || report.Applied.Rejected > 0
 	a.mu.Lock()
+	// 拒收只在计数相对上一轮有变化时算「有变化」：旧格式包每轮重拉重合并，
+	// 若每轮都因 Rejected>0 记一条 SYNC ok，实时模式下就是 5 秒一条把日志刷满。
+	rejectedChanged := report.Applied.Rejected != a.syncLastRejected
+	a.syncLastRejected = report.Applied.Rejected
+	moved := report.Pushed > 0 || applied > 0 || report.BlobsPushed > 0 || report.BlobsPulled > 0 || rejectedChanged
 	endpointChanged := a.lastSyncVia != "" && a.lastSyncVia != report.Endpoint
 	a.lastSync = model.Now()
 	a.lastSyncVia = report.Endpoint
@@ -171,6 +176,14 @@ func (a *App) runSync(loud bool) {
 	if applied > 0 {
 		a.Refresh()
 	}
+}
+
+// syncStuckReason 卡住时的排查提示：只有 macOS 钥匙串会弹授权框，其它平台不能这么说。
+func syncStuckReason() string {
+	if runtime.GOOS == "darwin" {
+		return "可能有个" + clipsync.SecretStoreName() + "授权弹窗在等确认"
+	}
+	return "常见原因：网络/同步入口不可达，或读取" + clipsync.SecretStoreName() + "失败"
 }
 
 // SyncStatus 是最近一次同步的状态文字。
