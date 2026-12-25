@@ -1034,20 +1034,47 @@ func TestSaveConfigKeepsRootPrivate(t *testing.T) {
 	}
 }
 
+// TestTombstoneBoundaryEqualTimestamps 墓碑边界：时间相等也算删（localUpdated <= deletedAt），
+// 且相等时间戳的旧数据同样被墓碑挡住（deletedAt >= remote.UpdatedAt）。
+func TestTombstoneBoundaryEqualTimestamps(t *testing.T) {
+	dbB := openDB(t)
+	res, _ := db.Upsert(dbB, model.NewText("边界相等"))
+	item, _, _ := db.Get(dbB, res.ID)
+	hash := item.ContentHash
+	rep, err := ApplyChanges(dbB, []Change{{Op: "delete", ContentHash: hash, DeletedAt: item.UpdatedAt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Deleted != 1 {
+		t.Fatalf("墓碑时间与本地更新相等应删除: %+v", rep)
+	}
+	revive := SyncItem{ContentHash: hash, Kind: string(model.KindText), Content: "边界相等",
+		CreatedAt: item.UpdatedAt, UpdatedAt: item.UpdatedAt}
+	again, err := ApplyChanges(dbB, []Change{{Op: "upsert", Item: &revive}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Inserted != 0 {
+		t.Fatalf("时间相等的墓碑应挡住复活: %+v", again)
+	}
+}
+
 // TestApplyChangesRejectsBadTombstoneHash 对端塞脏 content_hash 进 delete 变更：
 // 只收 64 位小写 hex，不合格式按 Rejected 计数（Skipped 留给合法但本地没这条），绝不写进 tombstones。
 func TestApplyChangesRejectsBadTombstoneHash(t *testing.T) {
 	conn := openDB(t)
 	rep, err := ApplyChanges(conn, []Change{
-		{Op: "delete", ContentHash: "../not-a-hash", DeletedAt: "2026-12-25 00:00:00"},
-		{Op: "delete", ContentHash: strings.Repeat("A", 64), DeletedAt: "2026-12-25 00:00:00"},
-		{Op: "delete", ContentHash: strings.Repeat("0", 64), DeletedAt: "2026-12-25 00:00:00"},
+		{Op: "delete", ContentHash: "../not-a-hash", DeletedAt: "2026-12-25T00:00:00.000Z"},
+		{Op: "delete", ContentHash: strings.Repeat("A", 64), DeletedAt: "2026-12-25T00:00:00.000Z"},
+		{Op: "delete", ContentHash: strings.Repeat("0", 64), DeletedAt: "2026-12-25T00:00:00.000Z"},
+		{Op: "delete", ContentHash: strings.Repeat("1", 64), DeletedAt: "9999"},
+		{Op: "delete", ContentHash: strings.Repeat("2", 64), DeletedAt: ""},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2 条脏哈希被闸门拒（Rejected）+ 1 条合法墓碑但本地无该条目（Skipped）
-	if rep.Rejected != 2 || rep.Skipped != 1 {
+	// 2 条脏哈希 + 2 条脏 DeletedAt 被闸门拒（Rejected）+ 1 条合法墓碑但本地无该条目（Skipped）
+	if rep.Rejected != 4 || rep.Skipped != 1 {
 		t.Fatalf("脏墓碑应计 Rejected、合法无本地条目计 Skipped，得 %+v", rep)
 	}
 	var n int

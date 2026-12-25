@@ -100,20 +100,31 @@ func (w *Writer) Close() error {
 
 // reopen 轮转并重开（调用方持锁）。
 //
-// 先把新文件开好再关旧句柄：rotate/OpenFile/chmod 任一失败时 w.f 仍是旧句柄（降级继续追加），
-// 否则 Writer 会停在 w.f==nil 的「已关闭」状态，后续每次 Write 都报 ErrClosed —— 一次轮转失败把整个日志打哑。
+// 三步原子换入：先在临时名（path.new）OpenFile+chmod，再 rotate 把 path 改成 .1，
+// 最后 rename 临时名到 path。任一步失败时旧句柄仍在原文件（降级继续追加）且目录状态未被破坏——
+// 先 rotate 再 OpenFile 的旧做法会在 chmod 失败时把旧 inode 留在 .1，降级写入全进归档、
+// 下次轮转还会被 Remove(.1) 连同历史一起删掉。
 func (w *Writer) reopen() error {
 	old := w.f
-	if err := rotate(w.path); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
+	tmp := w.path + ".new"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_TRUNC, fileMode)
 	if err != nil {
 		return err
 	}
-	if err := chmodLog(f.Name(), fileMode); err != nil {
+	if err := chmodLog(tmp, fileMode); err != nil {
 		f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("收紧日志权限 %s: %w", w.path, err)
+	}
+	if err := rotate(w.path); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, w.path); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
 	}
 	w.f = f
 	if old != nil {
@@ -144,6 +155,8 @@ func rotate(path string) error {
 		return fmt.Errorf("轮转日志 %s: %w", path, err)
 	}
 	if err := chmodLog(old, fileMode); err != nil {
+		// 改回去名保持 path 原状：否则调用方降级继续写会写进归档，旧句柄还指着 .1
+		_ = os.Rename(old, path)
 		return fmt.Errorf("收紧日志权限 %s: %w", old, err)
 	}
 	return nil

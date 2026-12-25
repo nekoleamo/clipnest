@@ -54,7 +54,8 @@ func runRound(db *sql.DB, transport Transport, ep Endpoint, deviceID string, p p
 	return report, nil
 }
 
-// PackageKeepDays 是本机留多少天的增量包；更早的由本机自己删掉（别人的包一律不碰）。
+// PackageKeepDays 是本机留多少天的增量包；更早的由本机自己删掉——只删本机名下的包
+// （别人的包不碰；但两台设备同名时对方的包会被当成本机的，所以设备名必须不同）。
 //
 // 留几天的意义：对端离线期间它该拿的增量都还在。对端离线超过这么多天，那几包就没了
 // —— 剪贴板历史按「一次性」对待，这个取舍写在这里，别当成可靠消息队列。
@@ -323,7 +324,7 @@ func (m *skipLogMeter) Delete(key string) { m.Forget(key) }
 
 func (m *skipLogMeter) Load(key string) (time.Time, bool) { return m.th.Load(key) }
 
-// logSkipOnce 同一个包同类错误最多 10 分钟记一次。
+// logSkipOnce 同一个包最多 10 分钟记一次（节流键只有包名，不分错误类型）。
 //
 // 对端口令不对时这一包每 5 秒就会被重试一次；不节流的话日志两小时就能刷满 2MB
 // 把有用的记录轮转掉（实测一天几百条一样的「解密失败」）。
@@ -381,7 +382,7 @@ func cleanupOwnPackages(transport Transport, device string, names []string) {
 	}
 }
 
-// ResetExportWatermark 清掉「本地已导出到哪」，下一轮就重新导全量（条目 + 墓碑）。
+// ResetExportWatermark 清掉「本地已导出到哪」，下一轮就重新导全量（条目 + 墓碑 + 片段）。
 //
 // 用途：对端在某一包上漏了（旧版本覆盖写、包过期被删、本机换过库），水位只会往前走，
 // 不重置就永远补不回来。重推是幂等的：对端按时间戳判新旧，重复合并不会改坏数据。

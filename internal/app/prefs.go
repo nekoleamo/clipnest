@@ -272,9 +272,9 @@ func (a *App) prefsNav(c *ui.Context, f *prefsForm, th *ui.Theme, pal palette) {
 	})
 }
 
-// prefsPassphrase 是备份页的口令输入：与同步共用同一个字段（存系统钥匙串）。
+// prefsPassphrase 是备份页的口令输入：与同步共用同一个字段（存系统凭据里，平台名见 SecretStoreName）。
 func (a *App) prefsPassphrase(c *ui.Context, f *prefsForm, th *ui.Theme) {
-	label(c, "加密口令（导出/导入 .cnbak 用；与同步口令同一个，存在系统钥匙串里）", th)
+	label(c, "加密口令（导出/导入 .cnbak 用；与同步口令同一个，存在"+clipsync.SecretStoreName()+"里）", th)
 	ui.TextInput(c, &f.passphrase).Placeholder("加密口令（留空不改）")
 }
 

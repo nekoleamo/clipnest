@@ -1,10 +1,11 @@
 // Package sync 是端到端加密的增量同步。
 //
 // 设计：
-//   - 载荷是增量包：自上次导出以来变更的条目 + 删除墓碑
+//   - 载荷是增量包：自上次导出以来变更的条目 + 删除墓碑 + 片段增量（Snippets 段，按 sid 对齐）
 //   - 合并键是 content_hash（契约 1），重复合并结果不变（幂等）
 //   - use_count 取两边的最大值：既不会因为多次拉取而膨胀，也不会丢使用次数
-//   - 冲突一律「updated_at 更新的赢」；删除用墓碑，墓碑时间晚于条目更新就删本地
+//   - 冲突看 freshAt（updated_at 与 meta_at 里更晚的那个）：更新的赢；相等则本地不动
+//   - 删除用墓碑：墓碑时间**不早于**（>=）条目更新时间就删本地，相等边界也挡复活
 //   - 分组按名字对齐（id 是各自的自增值，不能照搬）
 package sync
 
@@ -21,7 +22,7 @@ import (
 // ConfigVersion 是配置格式版本。
 const ConfigVersion = 1
 
-// 钥匙串里存口令的条目名。
+// 系统凭据里存口令的条目名（macOS 钥匙串 / Windows 凭据管理器 / Linux libsecret）。
 const (
 	SecretService       = "clipnest-sync"
 	WebDavSecretService = "clipnest-webdav"
@@ -71,7 +72,7 @@ type Config struct {
 	PullSecs int64 `json:"pull_secs"`
 }
 
-// PullInterval 是实际使用的实时拉取间隔（夹紧到 2–300 秒）。
+// PullIntervalSecs 是实际使用的实时拉取间隔：null 或 <2 退回默认 5 秒，>300 夹到 300 秒。
 const PullDefaultSecs = 5
 
 func (c Config) PullIntervalSecs() int64 {

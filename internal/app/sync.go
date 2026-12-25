@@ -65,13 +65,13 @@ func (a *App) CheckSyncStuck() bool {
 		a.syncBusy.Store(false)
 		a.syncStartedAt.Store(0)
 		a.syncPending.Store(false)
-		logf("SYNC hard stuck %s：放弃这一轮重开（常见原因：钥匙串授权弹窗一直没人点）", elapsed.Round(time.Second))
-		a.setSyncStatus("⚠️ 同步卡了 10 分钟，已放弃这一轮重开：可能有个钥匙串授权弹窗在等确认")
+		logf("SYNC hard stuck %s：放弃这一轮重开（常见原因：%s授权弹窗一直没人点）", elapsed.Round(time.Second), clipsync.SecretStoreName())
+		a.setSyncStatus("⚠️ 同步卡了 10 分钟，已放弃这一轮重开：可能有个" + clipsync.SecretStoreName() + "授权弹窗在等确认")
 		return true
 	}
 	if elapsed >= SyncStuckAfter && a.syncStuckLogged.CompareAndSwap(false, true) {
-		logf("SYNC stuck %s：先不再叠加新轮次（可能在等钥匙串授权）", elapsed.Round(time.Second))
-		a.setSyncStatus("⚠️ 同步卡住了：可能有个钥匙串授权弹窗在等确认")
+		logf("SYNC stuck %s：先不再叠加新轮次（可能在等%s授权）", elapsed.Round(time.Second), clipsync.SecretStoreName())
+		a.setSyncStatus("⚠️ 同步卡住了：可能有个" + clipsync.SecretStoreName() + "授权弹窗在等确认")
 	}
 	return false
 }
@@ -146,7 +146,7 @@ func (a *App) runSync(loud bool) {
 	syncErrorLog.Reset()
 	applied := report.Applied.Inserted + report.Applied.Updated + report.Applied.Deleted
 	// 实时模式下 5 秒一轮：只有真有变化（或入口换了）才记日志，否则日志几小时就上兆
-	moved := report.Pushed > 0 || applied > 0 || report.BlobsPushed > 0 || report.BlobsPulled > 0
+	moved := report.Pushed > 0 || applied > 0 || report.BlobsPushed > 0 || report.BlobsPulled > 0 || report.Applied.Rejected > 0
 	a.mu.Lock()
 	endpointChanged := a.lastSyncVia != "" && a.lastSyncVia != report.Endpoint
 	a.lastSync = model.Now()

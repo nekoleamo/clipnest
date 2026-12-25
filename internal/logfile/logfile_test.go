@@ -227,9 +227,11 @@ func TestOpenFailsWhenChmodFails(t *testing.T) {
 	}
 }
 
-// TestReopenFailureKeepsWriterUsable rotate/chmod 失败后 Writer 仍可写（不能停在 ErrClosed）。
+// TestReopenFailureKeepsWriterUsable rotate/chmod 失败后 Writer 仍可写（不能停在 ErrClosed），
+// 且失败时旧句柄仍在原文件（不能已经改名为 .1），恢复后能再次触发轮转成功。
 func TestReopenFailureKeepsWriterUsable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "x.log")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.log")
 	w, err := Open(path, 8)
 	if err != nil {
 		t.Fatal(err)
@@ -245,11 +247,29 @@ func TestReopenFailureKeepsWriterUsable(t *testing.T) {
 	if _, err := w.Write([]byte("abc")); err == nil {
 		t.Fatal("轮转失败应当报错")
 	}
+	// 失败时目录状态未被破坏：不该留下 .1 / .new，旧内容仍在 path
+	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("轮转失败时不该留下 .1: %v", err)
+	}
+	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("轮转失败时不该留下 .new 临时文件: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "123456" {
+		t.Fatalf("轮转失败后原日志文件应保持原样: %q %v", b, err)
+	}
 	chmodLog = orig
-	// 失败后 Writer 仍可用（旧句柄继续追加）；不能再报 ErrClosed
-	if n, err := w.Write([]byte("ok")); err == nil && n == 2 {
-		return
-	} else if errors.Is(err, os.ErrClosed) {
-		t.Fatalf("轮转失败后 Writer 停在已关闭状态: %v", err)
+	// 恢复后：6+4=10>8 再次触发 reopen（这次成功），写完 4 字节
+	n, err := w.Write([]byte("abcd"))
+	if err != nil || n != 4 {
+		t.Fatalf("恢复后写入应触发 reopen 成功并写完 4 字节: n=%d err=%v", n, err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path + ".1"); err != nil || string(b) != "123456" {
+		t.Fatalf(".1 应是轮转归档（旧 6 字节）: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "abcd" {
+		t.Fatalf("新文件应只含轮转后写入的 abcd: %q %v", b, err)
 	}
 }

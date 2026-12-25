@@ -76,7 +76,8 @@ type ApplyReport struct {
 	Skipped  int
 	Deleted  int
 	// Rejected 是被入口闸门拒掉的条目（kind 不认识、content_hash 与 ContentHash(kind,content)
-	// 不一致、图片 content 不是哈希）：
+	// 不一致、图片 content 不是哈希、delete 墓碑 content_hash 非法或 DeletedAt 不是 TimeLayout、
+	// upsert 缺 Item、片段 SID 为空）：
 	// 与 Skipped 分开，否则「同步没报错但图片没了」这种会看不出来
 	Rejected int
 	// 片段单独计数（它们与条目是两套东西，混在一起看不清到底动了什么）
@@ -220,7 +221,8 @@ func ApplySnippets(db *sql.DB, changes []SnippetChange) (ApplyReport, error) {
 	var report ApplyReport
 	for _, c := range changes {
 		if c.SID == "" {
-			report.Skipped++
+			Logf("SYNC merge reject snippet with empty sid")
+			report.Rejected++
 			continue
 		}
 		var (
@@ -281,7 +283,8 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 		switch change.Op {
 		case "upsert":
 			if change.Item == nil {
-				report.Skipped++
+				Logf("SYNC merge reject upsert with nil item")
+				report.Rejected++
 				continue
 			}
 			switch merged, err := mergeItem(tx, change.Item); {
@@ -304,6 +307,13 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 				report.Rejected++ // 脏数据拒收（与 Skipped=合法但本地无此条目 分账，否则日志/状态看不到）
 				continue
 			}
+			// DeletedAt 同闸门：必须能按 model.TimeLayout 解析，否则 "9999" 之类会永久压住复活，
+			// 垃圾时间戳还会经 ExportChanges 回传污染对端。
+			if _, err := time.Parse(model.TimeLayout, change.DeletedAt); err != nil {
+				Logf("SYNC merge reject bad tombstone deleted_at len=%d", len(change.DeletedAt))
+				report.Rejected++
+				continue
+			}
 			ok, err := applyTombstone(tx, change.ContentHash, change.DeletedAt)
 			if err != nil {
 				return report, err
@@ -314,6 +324,7 @@ func ApplyChanges(db *sql.DB, changes []Change) (ApplyReport, error) {
 				report.Skipped++
 			}
 		default:
+			// 未知 op 保持 Skipped：前向兼容（新版本对端可能加 op），不按脏包拒收
 			report.Skipped++
 		}
 	}
@@ -442,7 +453,7 @@ func validContentHash(h string) bool {
 	return true
 }
 
-// applyTombstone 墓碑晚于本地条目的更新时间就删；返回是否真删了。
+// applyTombstone 墓碑时间不早于（>=）本地条目的更新时间就删（相等边界也删）；返回是否真删了。
 func applyTombstone(tx *sql.Tx, hash, deletedAt string) (bool, error) {
 	var localUpdated string
 	err := tx.QueryRow("SELECT updated_at FROM items WHERE content_hash = ?", hash).Scan(&localUpdated)
