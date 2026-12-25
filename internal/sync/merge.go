@@ -77,7 +77,7 @@ type ApplyReport struct {
 	Deleted  int
 	// Rejected 是被入口闸门拒掉的条目（kind 不认识、content_hash 与 ContentHash(kind,content)
 	// 不一致、图片 content 不是哈希、delete 墓碑 content_hash 非法或 DeletedAt 不是 TimeLayout、
-	// upsert 缺 Item、片段 SID 为空）：
+	// upsert 缺 Item、条目/片段 updated_at/created_at/meta_at 非法、片段 SID 为空）：
 	// 与 Skipped 分开，否则「同步没报错但图片没了」这种会看不出来
 	Rejected int
 	// 片段单独计数（它们与条目是两套东西，混在一起看不清到底动了什么）
@@ -225,8 +225,9 @@ func ApplySnippets(db *sql.DB, changes []SnippetChange) (ApplyReport, error) {
 			report.Rejected++
 			continue
 		}
-		if !validSyncTime(c.MetaAt) || (c.CreatedAt != "" && !validSyncTime(c.CreatedAt)) ||
-			(c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt)) {
+		if !validSyncTime(c.MetaAt) ||
+			(!c.Deleted && (!validSyncTime(c.CreatedAt) || !validSyncTime(c.UpdatedAt))) ||
+			(c.Deleted && ((c.CreatedAt != "" && !validSyncTime(c.CreatedAt)) || (c.UpdatedAt != "" && !validSyncTime(c.UpdatedAt)))) {
 			Logf("SYNC merge reject bad snippet timestamp meta_len=%d", len(c.MetaAt))
 			report.Rejected++
 			continue
@@ -448,7 +449,15 @@ func tombstoneOf(tx *sql.Tx, hash string) (string, bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
-	return deletedAt, err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	if !validSyncTime(deletedAt) {
+		// 升级前落库的脏时间戳（如 "9999"）：当无墓碑处理，否则会永久压住复活并被继续导出
+		Logf("SYNC merge ignore bad tombstone deleted_at len=%d", len(deletedAt))
+		return "", false, nil
+	}
+	return deletedAt, true, nil
 }
 
 // validSyncTime 对端传入的时间戳必须是 model.TimeLayout（UTC 毫秒精度）。

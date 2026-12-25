@@ -100,7 +100,7 @@ func (w *Writer) Close() error {
 
 // reopen 轮转并重开（调用方持锁）。
 //
-// 三步原子换入：先在临时名（path.new）OpenFile+chmod，再 rotate 把 path 改成 .1，
+// 三步原子换入：先在随机临时名（CreateTemp 的 path.new-*）+chmod，再 rotate 把 path 改成 .1，
 // 最后 rename 临时名到 path。任一步失败时旧句柄仍在原文件（降级继续追加）且目录状态未被破坏——
 // 先 rotate 再 OpenFile 的旧做法会在 chmod 失败时把旧 inode 留在 .1，降级写入全进归档、
 // 下次轮转还会被 Remove(.1) 连同历史一起删掉。
@@ -124,7 +124,9 @@ func (w *Writer) reopen() error {
 	}
 	if err := renameLog(tmp, w.path); err != nil {
 		// rotate 已把旧 path 挪成 .1：回滚改名，否则 path 消失、旧句柄指向归档
-		_ = os.Rename(w.path+".1", w.path)
+		if rerr := renameLog(w.path+".1", w.path); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("回滚 %s.1: %w", w.path, rerr))
+		}
 		f.Close()
 		_ = os.Remove(tmp)
 		return err

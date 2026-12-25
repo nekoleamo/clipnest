@@ -1084,13 +1084,26 @@ func TestMergeRejectsBadTimestamps(t *testing.T) {
 	if n, _ := db.Count(dbB); n != 0 {
 		t.Fatalf("非法时间戳条目进库了: %d", n)
 	}
-	// 片段同样校验 meta_at
-	srep, err := ApplySnippets(dbB, []SnippetChange{{SID: "s1", Name: "n", Body: "b", MetaAt: "2026-12-25 00:00:00"}})
+	// 片段同样校验 meta_at / created_at / updated_at
+	srep, err := ApplySnippets(dbB, []SnippetChange{{SID: "s1", Name: "n", Body: "b",
+		CreatedAt: "2026-01-01T00:00:00.000Z", UpdatedAt: "2026-01-01T00:00:00.000Z",
+		MetaAt: "2026-12-25 00:00:00"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if srep.Rejected != 1 {
 		t.Fatalf("非法片段 meta_at 应被拒收: %+v", srep)
+	}
+	// 非删除片段缺 CreatedAt/UpdatedAt → 拒收（不能把本地时间戳清空）
+	srep2, err := ApplySnippets(dbB, []SnippetChange{{SID: "s2", Name: "n", Body: "b", MetaAt: "2026-12-25T00:00:00.000Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srep2.Rejected != 1 {
+		t.Fatalf("片段缺 created_at/updated_at 应被拒收: %+v", srep2)
+	}
+	if n, _ := db.CountSnippets(dbB); n != 0 {
+		t.Fatalf("被拒片段进库了: %d", n)
 	}
 }
 

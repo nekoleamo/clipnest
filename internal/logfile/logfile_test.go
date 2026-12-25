@@ -241,7 +241,14 @@ func TestReopenRenameFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	orig := renameLog
-	renameLog = func(string, string) error { return errors.New("rename 被拒") }
+	calls := 0
+	renameLog = func(a, b string) error {
+		calls++
+		if calls == 1 {
+			return errors.New("rename 被拒")
+		}
+		return orig(a, b) // 回滚走 renameLog：第二次调用要让它成功
+	}
 	defer func() { renameLog = orig }()
 	if _, err := w.Write([]byte("abcd")); err == nil {
 		t.Fatal("reopen rename 失败应当报错")
@@ -286,8 +293,8 @@ func TestReopenFailureKeepsWriterUsable(t *testing.T) {
 	if _, err := os.Stat(path + ".1"); !os.IsNotExist(err) {
 		t.Fatalf("轮转失败时不该留下 .1: %v", err)
 	}
-	if _, err := os.Stat(path + ".new"); !os.IsNotExist(err) {
-		t.Fatalf("轮转失败时不该留下 .new 临时文件: %v", err)
+	if m, _ := filepath.Glob(path + ".new-*"); len(m) != 0 {
+		t.Fatalf("轮转失败时不该留下 .new-* 临时文件: %v", m)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "123456" {
 		t.Fatalf("轮转失败后原日志文件应保持原样: %q %v", b, err)
