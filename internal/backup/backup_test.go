@@ -168,6 +168,7 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 			{ContentHash: "deadbeef00", Kind: "Image", Content: "../../x.png"}, // 大小写变体绕校验
 			{ContentHash: "cafebabe00", Kind: "image", Content: "shot.png"},    // 图片 content 不是哈希
 			{ContentHash: "feedface00", Kind: "bogus", Content: "kind 不在枚举里"},
+			{ContentHash: "ffffffff00", Kind: "text", Content: "哈希与内容不一致"}, // 契约 1
 		},
 	}
 	plain, err := json.Marshal(payload)
@@ -182,8 +183,8 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("脏条目不该让整份导入失败：%v", err)
 	}
-	if report.Inserted != 1 || report.Skipped != 0 || report.Rejected != 3 {
-		t.Fatalf("应当只进正常那条、其余 3 条拒收：%+v", report)
+	if report.Inserted != 1 || report.Skipped != 0 || report.Rejected != 4 {
+		t.Fatalf("应当只进正常那条、其余 4 条拒收：%+v", report)
 	}
 	if n, err := db.Count(dst); err != nil {
 		t.Fatal(err)

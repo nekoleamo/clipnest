@@ -94,16 +94,18 @@ func stripUserinfo(raw string) (clean, user, password string, certain bool) {
 	if at := strings.LastIndexByte(s[:end], '@'); at >= start {
 		// 批 3（2026-12-25）：手工裁剪分支（url.Parse 失败）把被切掉的 user:pass 段
 		// 按第一个 ':' 拆出 user/password 一并返回，口令不再静默丢失；含空白/控制字符
-		// 或拆不出 user:pass → 边界不可信，返回 certain=false（CheckURLs 根儥「地址含非法字符」）。
+		// → 边界不可信，返回 certain=false（CheckURLs 根儥「地址含非法字符」）。
+		// 无 ':'（仅用户名）或 ':' 结尾（空口令）仍可判定：certain=true。
 		cred := s[start:at]
-		if cred == "" || strings.ContainsAny(cred, " \t\r\n") {
+		if cred == "" || strings.IndexFunc(cred, func(r rune) bool {
+			return r == ' ' || r < 0x20 || r == 0x7f
+		}) >= 0 {
 			return redactedURLPlaceholder, "", "", false
 		}
-		i := strings.IndexByte(cred, ':')
-		if i <= 0 || i == len(cred)-1 {
-			return redactedURLPlaceholder, "", "", false
+		if i := strings.IndexByte(cred, ':'); i >= 0 {
+			return s[:start] + s[at+1:], cred[:i], cred[i+1:], true
 		}
-		return s[:start] + s[at+1:], cred[:i], cred[i+1:], true
+		return s[:start] + s[at+1:], cred, "", true
 	}
 	// authority 区没找到 `@`，但整串还有：边界判不出来（见 certain 的说明）。
 	// 这里**不看 err**：`alice:abcd/efgh=@nas:5005/dav` 这种无协议写法会被解析成

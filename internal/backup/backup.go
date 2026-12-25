@@ -355,13 +355,19 @@ func ImportBytes(db *sql.DB, blob []byte, passphrase string) (ImportReport, erro
 		kind, kindOK := model.ParseKind(item.Kind)
 		if !kindOK {
 			report.Rejected++
-			Logf("BACKUP import reject unknown kind %q", logfile.Clip(item.Kind, 32))
+			Logf("BACKUP import reject unknown kind=%s len=%d", logfile.Clip(item.Kind, 32), len(item.Kind))
+			continue
+		}
+		if h := model.ContentHash(kind, item.Content); h != item.ContentHash {
+			report.Rejected++
+			Logf("BACKUP import reject content_hash mismatch kind=%s content_len=%d",
+				string(kind), len(item.Content))
 			continue
 		}
 		if kind == model.KindImage {
 			if _, ok := paths.ImageHashOf(item.Content); !ok {
 				report.Rejected++
-				Logf("BACKUP import reject bad image content %q", logfile.Clip(item.Content, 64))
+				Logf("BACKUP import reject bad image content len=%d", len(item.Content))
 				continue
 			}
 		}

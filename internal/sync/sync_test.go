@@ -887,17 +887,24 @@ func TestNormalUserinfoStillBuilds(t *testing.T) {
 }
 
 // TestStripUserinfoManualFallback 批 3（2026-12-25）：url.Parse 失败走手工裁剪时必须把
-// 被切掉的 user:pass 拆出来返回（口令不能静默丢失），含空格/拆不出 → certain=false。
+// 被切掉的 user:pass 拆出来返回（口令不能静默丢失），含空白/控制字符 → certain=false；
+// 仅用户名或空口令仍可判定 → certain=true。
 func TestStripUserinfoManualFallback(t *testing.T) {
 	clean, user, pass, ok := stripUserinfo("alice:secret@nas:5005/dav")
 	if !ok || clean != "nas:5005/dav" || user != "alice" || pass != "secret" {
 		t.Fatalf("手工裁剪分支没保留凭据：clean=%q user=%q pass=%q ok=%v", clean, user, pass, ok)
 	}
+	if clean, user, pass, ok := stripUserinfo("alice@nas:5005/dav"); !ok || clean != "nas:5005/dav" || user != "alice" || pass != "" {
+		t.Fatalf("仅用户名不该被拒：clean=%q user=%q pass=%q ok=%v", clean, user, pass, ok)
+	}
+	if clean, user, pass, ok := stripUserinfo("alice:@nas:5005/dav"); !ok || clean != "nas:5005/dav" || user != "alice" || pass != "" {
+		t.Fatalf("空口令不该被拒：clean=%q user=%q pass=%q ok=%v", clean, user, pass, ok)
+	}
 	if _, _, _, ok := stripUserinfo("https://ali ce:s3cret@nas.local/dav"); ok {
 		t.Fatal("含空格的凭据段应当判不准（certain=false）")
 	}
-	if _, _, _, ok := stripUserinfo("alice@nas:5005/dav"); ok {
-		t.Fatal("拆不出 user:pass 时应判不准（certain=false）")
+	if _, _, _, ok := stripUserinfo("https://ali\x01ce:s3cret@nas.local/dav"); ok {
+		t.Fatal("含控制字符的凭据段应当判不准（certain=false）")
 	}
 }
 

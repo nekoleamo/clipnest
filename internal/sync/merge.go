@@ -326,8 +326,10 @@ func mergeItem(tx *sql.Tx, remote *SyncItem) (mergedResult, error) {
 	// 批 3（2026-12-25）：远端给的 content_hash 不能直接当唯一键 —— 契约 1 要求
 	// content_hash == ContentHash(kind, content)。对端发 kind="text"、content="hello"、
 	// content_hash=任意值会插出一行不一致的主键（重复条目、墓碑删不掉）。
+	// 日志不带内容明文（剪贴板内容可能是口令）：只记 kind 与长度。
 	if h := model.ContentHash(kind, remote.Content); h != remote.ContentHash {
-		Logf("SYNC merge reject content_hash mismatch content=%q", logfile.Clip(remote.Content, 64))
+		Logf("SYNC merge reject content_hash mismatch kind=%s content_len=%d",
+			string(kind), len(remote.Content))
 		return mergedRejected, nil
 	}
 	// 图片条目的 content 必须是合法哈希：它会拿来拼本地图片路径与远端 blob 路径。
