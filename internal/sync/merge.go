@@ -495,11 +495,28 @@ func applyTombstone(tx *sql.Tx, hash, deletedAt string) (bool, error) {
 		return false, err
 	}
 
-	// 墓碑照收（幂等，也防止之后再被旧数据复活）。
-	if _, err := tx.Exec(`INSERT INTO tombstones(content_hash, deleted_at, device_id) VALUES (?, ?, NULL)
-		ON CONFLICT(content_hash) DO UPDATE SET deleted_at = max(deleted_at, excluded.deleted_at)`,
-		hash, deletedAt); err != nil {
-		return false, err
+	// 墓碑照收（幂等，也防止之后再被旧数据复活）。已有脏 deleted_at（升级前遗留）不参与 max，
+	// 直接用本次的合法值覆盖——否则 max("9999", 新值) 永远保留脏值。
+	var prev string
+	perr := tx.QueryRow("SELECT deleted_at FROM tombstones WHERE content_hash = ?", hash).Scan(&prev)
+	switch {
+	case errors.Is(perr, sql.ErrNoRows):
+		if _, err := tx.Exec("INSERT INTO tombstones(content_hash, deleted_at, device_id) VALUES (?, ?, NULL)",
+			hash, deletedAt); err != nil {
+			return false, err
+		}
+	case perr != nil:
+		return false, perr
+	default:
+		keep := prev
+		if !validSyncTime(prev) || deletedAt > prev {
+			keep = deletedAt
+		}
+		if keep != prev {
+			if _, err := tx.Exec("UPDATE tombstones SET deleted_at = ? WHERE content_hash = ?", keep, hash); err != nil {
+				return false, err
+			}
+		}
 	}
 	if hasLocal && localUpdated <= deletedAt {
 		if _, err := tx.Exec("DELETE FROM items WHERE content_hash = ?", hash); err != nil {
