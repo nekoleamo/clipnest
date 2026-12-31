@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -220,5 +221,68 @@ func TestBlobPushIsIdempotent(t *testing.T) {
 	}
 	if report.BlobsPushed != 0 || tA.puts != 1 {
 		t.Fatalf("原图已经在远端，不该重传：BlobsPushed=%d puts=%d", report.BlobsPushed, tA.puts)
+	}
+}
+
+// failOncePutTransport 第一次 Put 返回错误，后续放行（把「推送失败不丢包」的不变量钉死）。
+type failOncePutTransport struct {
+	*LocalTransport
+	fails   int
+	failErr error
+}
+
+func (f *failOncePutTransport) Put(name string, data []byte) error {
+	if f.fails > 0 {
+		f.fails--
+		return f.failErr
+	}
+	return f.LocalTransport.Put(name, data)
+}
+
+// TestPushFailureKeepsLastExportAndDirtyRowExported 提交改回「导出只读」的核心理由：
+// 写回后若推送失败、归一化值又早于 lastExport 就永远发不出去（丢包）。
+// 这里钉两条不变量：① Put 失败时 lastExport 不前进；② 下一轮成功时同一条脏行仍被导出。
+func TestPushFailureKeepsLastExportAndDirtyRowExported(t *testing.T) {
+	remote := t.TempDir()
+	dbA := openDB(t)
+	pa := tempPaths(t, "a")
+	base := NewLocalTransport(remote)
+	tr := &failOncePutTransport{LocalTransport: base, fails: 1, failErr: errors.New("推送被拒")}
+
+	res, err := db.Upsert(dbA, model.NewText("脏时间戳丢包回归"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dbA.Exec("UPDATE items SET updated_at = ?, meta_at = ? WHERE id = ?", "9999", "9999", res.ID); err != nil {
+		t.Fatal(err)
+	}
+	since0, err := lastExport(dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncRound(dbA, tr, "mac-a", pa, backup.Plain, backup.Plain); err == nil {
+		t.Fatal("第一次 Put 失败应当返回错误")
+	}
+	since1, err := lastExport(dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (since0 == nil) != (since1 == nil) || (since0 != nil && *since0 != *since1) {
+		t.Fatalf("推送失败后 lastExport 不该前进：%v → %v", since0, since1)
+	}
+	// 第二轮（推送恢复）：同一条脏行仍要被导出，不能因失败那轮记了时间点而丢包
+	rep, err := syncRound(dbA, tr, "mac-a", pa, backup.Plain, backup.Plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Pushed == 0 {
+		t.Fatal("推送失败后的下一轮应仍导出同一条脏行（不能丢包）")
+	}
+	files, err := base.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("失败那轮不该落包，应只有成功一轮的一包，实际 %v", files)
 	}
 }

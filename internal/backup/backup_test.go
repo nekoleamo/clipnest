@@ -215,13 +215,21 @@ func TestImportSkipsDirtyEntries(t *testing.T) {
 }
 
 func TestDefaultNameHasTimestampAndSuffix(t *testing.T) {
+	before := time.Now().Add(-2 * time.Second)
 	name := DefaultName()
+	after := time.Now().Add(2 * time.Second)
 	m := regexp.MustCompile(`^clipnest-(\d{8}-\d{6})\.cnbak$`).FindStringSubmatch(name)
 	if m == nil {
 		t.Fatalf("文件名格式：%s", name)
 	}
-	if _, err := time.Parse("20060102-150405", m[1]); err != nil {
+	// DefaultName 用本地时区格式化（time.Now().Format），所以按 Local 解析再比
+	ts, err := time.ParseInLocation("20060102-150405", m[1], time.Local)
+	if err != nil {
 		t.Fatalf("时间戳段不可解析（%s）：%v", m[1], err)
+	}
+	// 2026-12-31：不只校验格式——时间戳得是「这一刻」生成的（固定日期/零值仍能过旧断言）
+	if ts.Before(before) || ts.After(after) {
+		t.Fatalf("时间戳 %s 不在当前时间附近（%s ~ %s）", ts, before, after)
 	}
 }
 
