@@ -1373,8 +1373,8 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var updatedAt string
-	if err := b.QueryRow("SELECT updated_at FROM snippets WHERE id = ?", id).Scan(&updatedAt); err != nil {
+	var snipUpdatedAt, snipCreatedAt string
+	if err := b.QueryRow("SELECT updated_at, created_at FROM snippets WHERE id = ?", id).Scan(&snipUpdatedAt, &snipCreatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.Exec("UPDATE snippets SET meta_at = ? WHERE id = ?", "0000", id); err != nil {
@@ -1384,8 +1384,12 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sch) != 1 || sch[0].MetaAt != updatedAt {
-		t.Fatalf("snippets 归一化应退回 updated_at=%q，得 %+v", updatedAt, sch)
+	if len(sch) != 1 || sch[0].MetaAt != snipUpdatedAt {
+		t.Fatalf("snippets 归一化应退回 updated_at=%q，得 %+v", snipUpdatedAt, sch)
+	}
+	if sch[0].UpdatedAt != snipUpdatedAt || sch[0].CreatedAt != snipCreatedAt {
+		t.Fatalf("合法 updated_at/created_at 不该被改写，得 updated=%q created=%q（原 %q / %q）",
+			sch[0].UpdatedAt, sch[0].CreatedAt, snipUpdatedAt, snipCreatedAt)
 	}
 
 	// 只脏 created_at（updated_at/meta_at 均为合法值但早于 since）：只能靠 `created_at NOT GLOB` 旁路选中
@@ -1395,8 +1399,9 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const legalTS = "2025-01-01T00:00:00.000Z"
 	if _, err := c.Exec("UPDATE items SET created_at = ?, updated_at = ?, meta_at = ? WHERE id = ?",
-		"0000", "2025-01-01T00:00:00.000Z", "2025-01-01T00:00:00.000Z", cres.ID); err != nil {
+		"0000", legalTS, legalTS, cres.ID); err != nil {
 		t.Fatal(err)
 	}
 	chash := model.ContentHash(model.KindText, "只脏 created_at")
@@ -1408,8 +1413,12 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	for _, chg := range cch {
 		if chg.Op == "upsert" && chg.Item != nil && chg.Item.ContentHash == chash {
 			chit = true
-			if chg.Item.CreatedAt != chg.Item.UpdatedAt {
-				t.Fatalf("created_at 应归一化退回 updated_at=%q，得 %q", chg.Item.UpdatedAt, chg.Item.CreatedAt)
+			// 合法时间戳不该被归一化改写：否则「都改成 Now()」这种错法也能过 CreatedAt==UpdatedAt
+			if chg.Item.UpdatedAt != legalTS || chg.Item.MetaAt != legalTS {
+				t.Fatalf("合法 updated_at/meta_at 不该被改写，得 updated=%q meta=%q", chg.Item.UpdatedAt, chg.Item.MetaAt)
+			}
+			if chg.Item.CreatedAt != legalTS {
+				t.Fatalf("created_at 应归一化退回 updated_at=%q，得 %q", legalTS, chg.Item.CreatedAt)
 			}
 		}
 	}
