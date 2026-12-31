@@ -1141,6 +1141,38 @@ func TestMergeRejectsBadTimestamps(t *testing.T) {
 	if srep2.Rejected != 1 {
 		t.Fatalf("片段缺 created_at/updated_at 应被拒收: %+v", srep2)
 	}
+	// 已删除片段带脏 CreatedAt / UpdatedAt → 同样拒收（deleted 分支允许空串，但不允许脏值）
+	srep3, err := ApplySnippets(dbB, []SnippetChange{{SID: "s3", Deleted: true,
+		MetaAt: "2026-12-25T00:00:00.000Z", CreatedAt: "9999"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srep4, err := ApplySnippets(dbB, []SnippetChange{{SID: "s4", Deleted: true,
+		MetaAt: "2026-12-25T00:00:00.000Z", UpdatedAt: "9999"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srep3.Rejected != 1 || srep4.Rejected != 1 {
+		t.Fatalf("已删片段脏 created_at/updated_at 应被拒收: %+v / %+v", srep3, srep4)
+	}
+	// 空 sid 片段 → 拒收
+	srep5, err := ApplySnippets(dbB, []SnippetChange{{Name: "n", Body: "b",
+		CreatedAt: "2026-12-25T00:00:00.000Z", UpdatedAt: "2026-12-25T00:00:00.000Z",
+		MetaAt: "2026-12-25T00:00:00.000Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srep5.Rejected != 1 {
+		t.Fatalf("空 sid 片段应被拒收: %+v", srep5)
+	}
+	// upsert 缺 Item → 拒收
+	nrep, err := ApplyChanges(dbB, []Change{{Op: "upsert"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nrep.Rejected != 1 {
+		t.Fatalf("缺 item 的 upsert 应被拒收: %+v", nrep)
+	}
 	if n, err := db.CountSnippets(dbB); err != nil {
 		t.Fatal(err)
 	} else if n != 0 {
