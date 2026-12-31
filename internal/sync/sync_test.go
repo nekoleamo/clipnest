@@ -1373,11 +1373,13 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var snipUpdatedAt, snipCreatedAt string
-	if err := b.QueryRow("SELECT updated_at, created_at FROM snippets WHERE id = ?", id).Scan(&snipUpdatedAt, &snipCreatedAt); err != nil {
+	var snipUpdatedAt string
+	if err := b.QueryRow("SELECT updated_at FROM snippets WHERE id = ?", id).Scan(&snipUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Exec("UPDATE snippets SET meta_at = ? WHERE id = ?", "0000", id); err != nil {
+	// created_at 故意设成与 updated_at 不同的合法值：否则「都改成 Now()」也能过，断言对 created_at 退化
+	const snipLegalCreatedAt = "2025-06-01T00:00:00.000Z"
+	if _, err := b.Exec("UPDATE snippets SET meta_at = ?, created_at = ? WHERE id = ?", "0000", snipLegalCreatedAt, id); err != nil {
 		t.Fatal(err)
 	}
 	sch, err := ExportSnippets(b, &since)
@@ -1387,9 +1389,9 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	if len(sch) != 1 || sch[0].MetaAt != snipUpdatedAt {
 		t.Fatalf("snippets 归一化应退回 updated_at=%q，得 %+v", snipUpdatedAt, sch)
 	}
-	if sch[0].UpdatedAt != snipUpdatedAt || sch[0].CreatedAt != snipCreatedAt {
+	if sch[0].UpdatedAt != snipUpdatedAt || sch[0].CreatedAt != snipLegalCreatedAt {
 		t.Fatalf("合法 updated_at/created_at 不该被改写，得 updated=%q created=%q（原 %q / %q）",
-			sch[0].UpdatedAt, sch[0].CreatedAt, snipUpdatedAt, snipCreatedAt)
+			sch[0].UpdatedAt, sch[0].CreatedAt, snipUpdatedAt, snipLegalCreatedAt)
 	}
 
 	// 只脏 created_at（updated_at/meta_at 均为合法值但早于 since）：只能靠 `created_at NOT GLOB` 旁路选中
@@ -1456,6 +1458,44 @@ func TestDirtyTimestampBelowSinceStillExported(t *testing.T) {
 	}
 	if !hit2 {
 		t.Fatalf("只脏片段子时间戳的行应被 NOT GLOB 旁路选出，实际 %+v", s2)
+	}
+
+	// 片段：只脏 created_at（meta_at/updated_at 合法但 < since）→ 靠 `created_at NOT GLOB` 旁路选中，
+	// 归一化只改 CreatedAt（退回 meta_at），其余字段不被改写
+	b3 := openDB(t)
+	id3, err := db.CreateSnippet(b3, "只脏片段 created_at", "正文")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sid3 string
+	if err := b3.QueryRow("SELECT sid FROM snippets WHERE id = ?", id3).Scan(&sid3); err != nil {
+		t.Fatal(err)
+	}
+	const snipMetaAt = "2025-01-01T00:00:00.000Z"
+	const snipUpdAt = "2025-02-01T00:00:00.000Z"
+	if _, err := b3.Exec("UPDATE snippets SET created_at = ?, updated_at = ?, meta_at = ? WHERE id = ?",
+		"0000", snipUpdAt, snipMetaAt, id3); err != nil {
+		t.Fatal(err)
+	}
+	s3, err := ExportSnippets(b3, &since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit3 := false
+	for _, c := range s3 {
+		if c.SID != sid3 {
+			continue
+		}
+		hit3 = true
+		if c.MetaAt != snipMetaAt || c.UpdatedAt != snipUpdAt {
+			t.Fatalf("合法 meta_at/updated_at 不该被改写，得 meta=%q updated=%q", c.MetaAt, c.UpdatedAt)
+		}
+		if c.CreatedAt != snipMetaAt {
+			t.Fatalf("脏 created_at 应归一化退回 meta_at=%q，得 %q", snipMetaAt, c.CreatedAt)
+		}
+	}
+	if !hit3 {
+		t.Fatalf("只脏片段 created_at 的行应被 NOT GLOB 旁路选出，实际 %+v", s3)
 	}
 }
 
